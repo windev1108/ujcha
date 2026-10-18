@@ -1,4 +1,5 @@
 import {
+  BadGatewayException,
   ConflictException,
   HttpException,
   HttpStatus,
@@ -60,19 +61,32 @@ export class AuthService {
   async sendOtp(
     phone: string,
     requestIp: string,
-    purpose?: 'register' | 'reset',
+    purpose: 'register' | 'reset' = 'register',
   ): Promise<void> {
-    if (purpose === 'reset') {
-      const user = await this.userService.findByPhone(phone);
-      if (!user) {
-        throw new NotFoundException({
-          message: 'Số điện thoại chưa được đăng ký.',
-          code: 'USER_NOT_FOUND',
-        });
-      }
+    const user = await this.userService.findByPhone(phone);
+
+    if (purpose === 'register' && user) {
+      throw new ConflictException({
+        message: 'Số điện thoại đã được đăng ký.',
+        code: 'PHONE_ALREADY_EXISTS',
+      });
     }
+    if (purpose === 'reset' && !user) {
+      throw new NotFoundException({
+        message: 'Số điện thoại chưa được đăng ký.',
+        code: 'USER_NOT_FOUND',
+      });
+    }
+
     const { code } = await this.otpService.generateOtp(phone, requestIp);
-    await this.smsService.sendOtp(phone, code);
+    const { ok } = await this.smsService.sendOtp(phone, code);
+    if (!ok) {
+      await this.otpService.releaseCooldown(phone);
+      throw new BadGatewayException({
+        message: 'Không gửi được SMS. Vui lòng thử lại.',
+        code: 'SMS_SEND_FAILED',
+      });
+    }
   }
 
   /**
@@ -96,8 +110,8 @@ export class AuthService {
       });
     }
 
-    await this.otpService.verifyOtp(phone, code);
     await this.fraudService.assertNewAccountAllowedOnDevice(ctx.deviceId);
+    await this.otpService.verifyOtp(phone, code);
 
     const passwordHash = await bcrypt.hash(password, BCRYPT_ROUNDS);
     const referralCode = await this.userService.generateUniqueReferralCode();

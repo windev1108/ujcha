@@ -999,12 +999,16 @@ model SmsLog {
   message   String
   textbeeId String?
   status    String   @default("pending")
+  sentAt      DateTime?
+  deliveredAt DateTime?
+  failedAt    DateTime?
   error     String?
   createdAt DateTime @default(now())
 
   @@index([phone, createdAt])
   @@index([createdAt])
   @@index([status])
+  @@index([textbeeId])
 }
 
 /// Thông báo trong ứng dụng cho người dùng.

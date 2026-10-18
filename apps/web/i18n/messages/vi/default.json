@@ -1343,5 +1343,14 @@
   "chat_toast_order_label": "Đơn #{code}",
   "chat_toast_more": "{count} tin nhắn mới",
   "chat_view_order": "Xem đơn hàng",
-  "chat_dismiss": "Đóng cuộc trò chuyện"
+  "chat_dismiss": "Đóng cuộc trò chuyện",
+  "error_phone_exists": "Số điện thoại đã được đăng ký.",
+  "error_otp_cooldown": "Vui lòng đợi {seconds}s trước khi gửi lại OTP.",
+  "error_otp_expired": "Mã OTP đã hết hạn. Vui lòng gửi lại mã mới.",
+  "error_otp_used": "Mã OTP đã được sử dụng.",
+  "error_otp_invalid": "Mã OTP không đúng.",
+  "error_otp_too_many": "Nhập sai OTP quá nhiều lần. Vui lòng gửi lại mã mới.",
+  "error_otp_not_found": "Chưa có mã OTP cho số điện thoại này.",
+  "error_sms_failed": "Không gửi được SMS. Vui lòng thử lại.",
+  "and": "và"
 }

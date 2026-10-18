@@ -16,8 +16,13 @@ export class AdminSmsController {
   constructor(private readonly service: AdminSmsService) {}
 
   @Get()
-  @ApiOperation({ summary: 'Danh sách SMS đã gửi' })
+  @ApiOperation({ summary: 'Danh sách SMS đã gửi (lọc theo SĐT / trạng thái)' })
   list(@Query() query: AdminSmsListQueryDto) {
-    return this.service.listLogs(query.page ?? 1, query.limit ?? 20, query.phone);
+    return this.service.listLogs(
+      query.page ?? 1,
+      query.limit ?? 20,
+      query.phone,
+      query.status,
+    );
   }
 }

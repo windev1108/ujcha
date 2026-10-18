@@ -3,7 +3,7 @@
 import { Link } from "@heroui/react";
 import { AnimatePresence, motion } from "motion/react";
 import { ArrowLeft, CheckCircle2, Eye, EyeOff, Gift, Lock, Phone, Tag, UserRound } from "lucide-react";
-import { useState, useEffect, Suspense } from "react";
+import { useState, useEffect, Suspense, useCallback, useRef } from "react";
 import { useSearchParams } from "next/navigation";
 import { Logo } from "@/components/common/Logo";
 import { AuthSplitLayout } from "@/components/auth/AuthSplitLayout";
@@ -14,10 +14,6 @@ import { useSendOtpMutation, useRegisterMutation } from "@/services/auth/hooks";
 import { REF_CODE_KEY } from "@/components/common/RefCodeCapture";
 import { useTranslations } from "next-intl";
 
-function axiosErrorMessage(e: unknown, fallback: string): string {
-  const err = e as { response?: { data?: { message?: string } }; message?: string };
-  return err.response?.data?.message ?? err.message ?? fallback;
-}
 
 function isValidPhone(phone: string): boolean {
   const digits = phone.replace(/\D/g, "");
@@ -118,12 +114,51 @@ function StepIndicator({ current }: { current: number }) {
     </div>
   );
 }
+type ApiError = { message: string; code?: string; retryAfterSeconds?: number };
 
-const OTP_SECONDS = 120;
+function getApiError(e: unknown, fallback = ""): ApiError {
+  const err = e as {
+    response?: { data?: { message?: string; code?: string; retryAfterSeconds?: number } };
+    message?: string;
+  };
+  const d = err.response?.data;
+  return {
+    message: d?.message ?? err.message ?? fallback,
+    code: d?.code,
+    retryAfterSeconds: d?.retryAfterSeconds,
+  };
+}
+const ERROR_KEYS: Record<string, string> = {
+  PHONE_ALREADY_EXISTS: "error_phone_exists",
+  OTP_COOLDOWN: "error_otp_cooldown",
+  OTP_EXPIRED: "error_otp_expired",
+  OTP_ALREADY_USED: "error_otp_used",
+  OTP_INVALID: "error_otp_invalid",
+  OTP_TOO_MANY_ATTEMPTS: "error_otp_too_many",
+  OTP_NOT_FOUND_OR_INACTIVE: "error_otp_not_found",
+  SMS_SEND_FAILED: "error_sms_failed",
+};
+
+function localizeError(
+  t: ReturnType<typeof useTranslations>,
+  e: unknown,
+  fallback: string,
+): string {
+  const err = getApiError(e, fallback);
+  const key = err.code ? ERROR_KEYS[err.code] : undefined;
+  return key
+    ? t(key as never, { seconds: err.retryAfterSeconds ?? 0 } as never)
+    : err.message || fallback;
+}
+const RESEND_COOLDOWN_SECONDS = 60;
+
 
 function useOtpCountdown() {
   const [seconds, setSeconds] = useState(0);
-  const start = () => setSeconds(OTP_SECONDS);
+  const start = useCallback(
+    (s: number = RESEND_COOLDOWN_SECONDS) => setSeconds(Math.max(1, Math.ceil(s))),
+    [],
+  );
   useEffect(() => {
     if (seconds <= 0) return;
     const timer = setTimeout(() => setSeconds((s) => s - 1), 1000);
@@ -146,8 +181,11 @@ function RegisterContent() {
   const [otp, setOtp] = useState("");
   const countdown = useOtpCountdown();
 
-  const sendOtp = useSendOtpMutation();
+  const sendOtp = useSendOtpMutation("register"); // truyền purpose
   const register = useRegisterMutation();
+  const sendingRef = useRef(false);
+  const sendOtpErrorText = sendOtp.isError ? localizeError(t, sendOtp.error, t("generic_error")) : null;
+  const sendOtpErrorCode = sendOtp.isError ? getApiError(sendOtp.error).code : undefined;
 
   const [touched, setTouched] = useState({ name: false, phone: false, password: false });
   const [submitted, setSubmitted] = useState(false);
@@ -173,13 +211,38 @@ function RegisterContent() {
       ((submitted || touched.password) && !passwordEmpty && password.length < 6) ? t("error_password_min") :
         null;
 
+  const requestOtp = async (): Promise<boolean> => {
+    if (sendingRef.current) return false;
+    sendingRef.current = true;
+    try {
+      await sendOtp.mutateAsync(phone.trim());
+      countdown.start();
+      return true;
+    } catch (e) {
+      const { code, retryAfterSeconds } = getApiError(e);
+      if (code === "OTP_COOLDOWN") {
+        // OTP trước đó còn hiệu lực -> chỉ cần đếm ngược theo thời gian còn lại
+        sendOtp.reset();
+        countdown.start(retryAfterSeconds ?? RESEND_COOLDOWN_SECONDS);
+        return true;
+      }
+      return false; // lỗi hiển thị qua sendOtpError
+    } finally {
+      sendingRef.current = false;
+    }
+  };
+
   const handleSendOtp = async (e: React.FormEvent) => {
     e.preventDefault();
     setSubmitted(true);
     if (!step1Valid) return;
-    await sendOtp.mutateAsync(phone.trim());
-    countdown.start();
-    setStep("otp");
+    if (await requestOtp()) setStep("otp");
+  };
+
+  const handleResend = async () => {
+    setOtp("");
+    register.reset();
+    await requestOtp();
   };
 
   const handleRegister = (e: React.FormEvent) => {
@@ -266,9 +329,17 @@ function RegisterContent() {
             {/* Ref code */}
             <Suspense fallback={null}><RefCodeRow /></Suspense>
 
-            {sendOtp.isError && (
-              <div className="rounded-xl border border-red-100 bg-red-50 px-3.5 py-2.5 text-xs text-red-700">
-                {axiosErrorMessage(sendOtp.error, t("generic_error"))}
+            {sendOtpErrorText && (
+              <div role="alert" className="rounded-xl border border-red-100 bg-red-50 px-3.5 py-2.5 text-xs text-red-700">
+                {sendOtpErrorText}
+                {sendOtpErrorCode === "PHONE_ALREADY_EXISTS" && (
+                  <>
+                    {" "}
+                    <Link href={route("LOGIN")} className="font-semibold underline underline-offset-2">
+                      {t("login")}
+                    </Link>
+                  </>
+                )}
               </div>
             )}
 
@@ -285,7 +356,7 @@ function RegisterContent() {
             <p className="text-center text-xs leading-relaxed text-foreground/40">
               {t("agree_prefix")}{" "}
               <Link href={route("TERMS")} className="underline underline-offset-2 transition-colors hover:text-foreground/60">{t("terms")}</Link>
-              {" "}{/* and */}và{" "}
+              {" "}{t("and")}{" "}
               <Link href={route("PRIVACY")} className="underline underline-offset-2 transition-colors hover:text-foreground/60">{t("privacy_policy")}</Link>{" "}
               {t("agree_suffix")}
             </p>
@@ -309,9 +380,15 @@ function RegisterContent() {
               <OtpBoxInput value={otp} onChange={setOtp} autoFocus />
             </div>
 
+            {sendOtpErrorText && (
+              <div role="alert" className="rounded-xl border border-red-100 bg-red-50 px-3.5 py-2.5 text-xs text-red-700">
+                {sendOtpErrorText}
+              </div>
+            )}
+
             {register.isError && (
               <div className="rounded-xl border border-red-100 bg-red-50 px-3.5 py-2.5 text-xs text-red-700">
-                {axiosErrorMessage(register.error, t("generic_error"))}
+                {localizeError(t, register.error, t("generic_error"))}
               </div>
             )}
 
@@ -333,9 +410,12 @@ function RegisterContent() {
               {countdown.seconds > 0 ? (
                 <span className="tabular-nums text-foreground/40">{t("resend_otp_after", { label: countdown.label })}</span>
               ) : (
-                <button type="button" onClick={() => { sendOtp.mutate(phone.trim()); countdown.start(); }}
+                <button
+                  type="button"
+                  onClick={handleResend}
                   disabled={sendOtp.isPending}
-                  className="font-medium text-[#1a3c34] underline-offset-2 transition hover:underline disabled:opacity-50">
+                  className="font-medium text-[#1a3c34] underline-offset-2 transition hover:underline disabled:opacity-50"
+                >
                   {t("resend_otp")}
                 </button>
               )}

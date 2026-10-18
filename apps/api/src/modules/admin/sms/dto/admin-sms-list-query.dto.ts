@@ -1,6 +1,14 @@
-import { IsInt, IsOptional, IsString, Min } from 'class-validator';
+import { IsIn, IsInt, IsOptional, IsString, Min } from 'class-validator';
 import { Type } from 'class-transformer';
 
+export const SMS_STATUSES = [
+  'mock',
+  'queued',
+  'sent',
+  'delivered',
+  'failed',
+] as const;
+export type SmsStatusFilter = (typeof SMS_STATUSES)[number];
 export class AdminSmsListQueryDto {
   @IsOptional()
   @Type(() => Number)
@@ -17,4 +25,8 @@ export class AdminSmsListQueryDto {
   @IsOptional()
   @IsString()
   phone?: string;
+
+  @IsOptional()
+  @IsIn(SMS_STATUSES)
+  status?: SmsStatusFilter;
 }

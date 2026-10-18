@@ -6,14 +6,24 @@ import { MessageSquareDot } from "lucide-react";
 import { useMemo, useState } from "react";
 
 import { adminKeys } from "@/services/admin/keys";
-import { fetchSmsLogs } from "@/services/admin/sms-api";
+import { fetchSmsLogs, SmsStatus } from "@/services/admin/sms-api";
 
 const STATUS_CONFIG: Record<string, { label: string; cls: string }> = {
-  sent: { label: "Đã gửi", cls: "bg-green-50 text-green-700" },
-  mock: { label: "Mock", cls: "bg-blue-50 text-blue-700" },
-  pending: { label: "Đang xử lý", cls: "bg-amber-50 text-amber-700" },
+  queued: { label: "Chờ gửi", cls: "bg-amber-50 text-amber-700" },
+  sent: { label: "Đã gửi", cls: "bg-sky-50 text-sky-700" },
+  delivered: { label: "Đã nhận", cls: "bg-green-50 text-green-700" },
   failed: { label: "Thất bại", cls: "bg-red-50 text-red-700" },
+  mock: { label: "Mock", cls: "bg-blue-50 text-blue-700" },
 };
+
+const STATUS_TABS: SmsStatus[] = ["queued", "sent", "delivered", "failed", "mock"];
+
+const fmtTime = (iso: string) =>
+  new Date(iso).toLocaleString("vi-VN", {
+    day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit",
+  });
+const lagSeconds = (from: string, to: string | null) =>
+  to ? Math.max(0, Math.round((new Date(to).getTime() - new Date(from).getTime()) / 1000)) : null;
 
 const PAGE_LIMIT = 20;
 
@@ -32,13 +42,26 @@ export function SmsClient() {
   const [page, setPage] = useState(1);
   const [phoneFilter, setPhoneFilter] = useState("");
   const [phoneSearch, setPhoneSearch] = useState("");
+  const [statusFilter, setStatusFilter] = useState<SmsStatus | undefined>();
+
+  const queryParams = {
+    page,
+    limit: PAGE_LIMIT,
+    phone: phoneSearch || undefined,
+    status: statusFilter,
+  };
 
   const { data, isLoading } = useQuery({
-    queryKey: adminKeys.smsLogs({ page, limit: PAGE_LIMIT, phone: phoneSearch || undefined }),
-    queryFn: () => fetchSmsLogs({ page, limit: PAGE_LIMIT, phone: phoneSearch || undefined }),
+    queryKey: adminKeys.smsLogs(queryParams),
+    queryFn: () => fetchSmsLogs(queryParams),
     placeholderData: (prev) => prev,
+    refetchInterval: 10_000,
   });
-
+  const totalAll = Object.values(data?.stats ?? {}).reduce((a, b) => a + b, 0);
+  const selectStatus = (s?: SmsStatus) => {
+    setStatusFilter(s);
+    setPage(1);
+  };
   const totalPages = data ? Math.max(1, Math.ceil(data.total / PAGE_LIMIT)) : 1;
   const pageWindow = usePaginationWindow(page, totalPages, 5);
 
@@ -86,7 +109,27 @@ export function SmsClient() {
           </button>
         )}
       </form>
-
+      <div className="flex flex-wrap gap-2">
+        <button
+          type="button"
+          onClick={() => selectStatus(undefined)}
+          className={`rounded-full px-3.5 py-1.5 text-xs font-semibold transition ${!statusFilter ? "bg-[#1a3c34] text-white" : "bg-[#f3f4f6] text-foreground/60 hover:bg-black/[0.06]"
+            }`}
+        >
+          Tất cả ({totalAll})
+        </button>
+        {STATUS_TABS.map((s) => (
+          <button
+            key={s}
+            type="button"
+            onClick={() => selectStatus(s)}
+            className={`rounded-full px-3.5 py-1.5 text-xs font-semibold transition ${statusFilter === s ? "bg-[#1a3c34] text-white" : "bg-[#f3f4f6] text-foreground/60 hover:bg-black/[0.06]"
+              }`}
+          >
+            {STATUS_CONFIG[s].label} ({data?.stats?.[s] ?? 0})
+          </button>
+        ))}
+      </div>
       <div className="overflow-hidden rounded-2xl border border-black/6 bg-white shadow-sm">
         {isLoading ? (
           <div className="flex h-48 items-center justify-center text-sm text-foreground/40">
@@ -114,8 +157,8 @@ export function SmsClient() {
                   <Table.Column className="w-36 px-4 py-3 text-left text-[10px] font-bold uppercase tracking-wider text-foreground/45">
                     TextBee ID
                   </Table.Column>
-                  <Table.Column className="w-40 px-4 py-3 text-left text-[10px] font-bold uppercase tracking-wider text-foreground/45">
-                    Thời gian
+                  <Table.Column className="w-52 px-4 py-3 text-left text-[10px] font-bold uppercase tracking-wider text-foreground/45">
+                    Tiến trình
                   </Table.Column>
                 </Table.Header>
                 <Table.Body>
@@ -141,13 +184,16 @@ export function SmsClient() {
                           {item.textbeeId ?? "—"}
                         </Table.Cell>
                         <Table.Cell className="px-4 py-3 text-xs text-foreground/50">
-                          {new Date(item.createdAt).toLocaleString("vi-VN", {
-                            day: "2-digit",
-                            month: "2-digit",
-                            year: "numeric",
-                            hour: "2-digit",
-                            minute: "2-digit",
-                          })}
+                          <p>Tạo: {fmtTime(item.createdAt)}</p>
+                          {item.sentAt && (
+                            <p>Gửi: {fmtTime(item.sentAt)} <span className="text-foreground/35">(+{lagSeconds(item.createdAt, item.sentAt)}s)</span></p>
+                          )}
+                          {item.deliveredAt && (
+                            <p className="text-green-700">
+                              Nhận: {fmtTime(item.deliveredAt)} <span className="text-foreground/35">(+{lagSeconds(item.createdAt, item.deliveredAt)}s)</span>
+                            </p>
+                          )}
+                          {item.failedAt && <p className="text-red-600">Lỗi: {fmtTime(item.failedAt)}</p>}
                         </Table.Cell>
                       </Table.Row>
                     );

@@ -1344,5 +1344,14 @@
   "chat_toast_order_label": "Order #{code}",
   "chat_toast_more": "{count} new messages",
   "chat_view_order": "View order",
-  "chat_dismiss": "Dismiss chat"
+  "chat_dismiss": "Dismiss chat",
+  "error_phone_exists": "This phone number is already registered.",
+  "error_otp_cooldown": "Please wait {seconds}s before requesting another code.",
+  "error_otp_expired": "This code has expired. Please request a new one.",
+  "error_otp_used": "This code has already been used.",
+  "error_otp_invalid": "Incorrect code.",
+  "error_otp_too_many": "Too many incorrect attempts. Please request a new code.",
+  "error_otp_not_found": "No code has been sent to this phone number.",
+  "error_sms_failed": "Could not send the SMS. Please try again.",
+  "and": "and"
 }
