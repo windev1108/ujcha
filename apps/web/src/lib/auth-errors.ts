@@ -1,6 +1,6 @@
 import type { useTranslations } from "next-intl";
 
-export const RESEND_COOLDOWN_SECONDS = 60; // khớp OTP_DEFAULTS.COOLDOWN_SECONDS ở BE
+export const RESEND_COOLDOWN_SECONDS = 180; // khớp OTP_DEFAULTS.COOLDOWN_SECONDS ở BE
 
 export type ApiError = { message: string; code?: string; retryAfterSeconds?: number };
 
