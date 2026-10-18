@@ -1353,6 +1353,5 @@
   "error_otp_too_many": "Too many incorrect attempts. Please request a new code.",
   "error_otp_not_found": "No code has been sent to this phone number.",
   "error_sms_failed": "Could not send the SMS. Please try again.",
-  "and": "and",
-  
+  "and": "and"
 }
