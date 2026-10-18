@@ -78,8 +78,8 @@ export class AuthService {
       });
     }
 
-    const { code } = await this.otpService.generateOtp(phone, requestIp);
-    const { ok } = await this.smsService.sendOtp(phone, code);
+    const { code, otpId } = await this.otpService.generateOtp(phone, requestIp);
+    const { ok } = await this.smsService.sendOtp(phone, code, otpId);
     if (!ok) {
       await this.otpService.releaseCooldown(phone);
       throw new BadGatewayException({

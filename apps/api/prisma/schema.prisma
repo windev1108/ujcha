@@ -272,10 +272,10 @@ model Product {
   createdAt       DateTime            @default(now())
   updatedAt       DateTime            @updatedAt
 
-  cartItems          CartItem[]
-  orderItems         OrderItem[]
-  groupOrderItems    GroupOrderParticipantItem[]
-  feedbacks          Feedback[]
+  cartItems       CartItem[]
+  orderItems      OrderItem[]
+  groupOrderItems GroupOrderParticipantItem[]
+  feedbacks       Feedback[]
 
   pricingMode          PricingMode @default(auto)
   /// null = kế thừa category / global.
@@ -307,10 +307,10 @@ model Ingredient {
   costPerUnit   Decimal?  @db.Decimal(14, 4)
   costUpdatedAt DateTime?
 
-  recipeItems        ProductRecipeItem[]
-  transactions       InventoryTransaction[]
-  globalToppingRecipeItems GlobalToppingRecipeItem[] 
-  
+  recipeItems              ProductRecipeItem[]
+  transactions             InventoryTransaction[]
+  globalToppingRecipeItems GlobalToppingRecipeItem[]
+
   @@index([isActive])
 }
 
@@ -994,16 +994,17 @@ model ShippingConfig {
 
 /// Nhật ký SMS gửi qua TextBee — dùng để theo dõi và debug OTP.
 model SmsLog {
-  id        String   @id @default(uuid()) @db.Uuid
-  phone     String
-  message   String
-  textbeeId String?
-  status    String   @default("pending")
+  id          String    @id @default(uuid()) @db.Uuid
+  phone       String
+  message     String
+  textbeeId   String?
+  otpId       String?
+  status      String    @default("pending")
   sentAt      DateTime?
   deliveredAt DateTime?
   failedAt    DateTime?
-  error     String?
-  createdAt DateTime @default(now())
+  error       String?
+  createdAt   DateTime  @default(now())
 
   @@index([phone, createdAt])
   @@index([createdAt])

@@ -3,6 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import { Prisma } from '@prisma/client';
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { PrismaService } from '../prisma/prisma.service';
+import { OTP_DEFAULTS, OTP_ENV } from '../otp/config/otp.config';
 
 const TEXTBEE_BASE = 'https://api.textbee.dev/api/v1';
 const SEND_TIMEOUT_MS = 20_000;
@@ -44,13 +45,18 @@ export class SmsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly config: ConfigService,
-  ) {}
+  ) { }
 
-  async sendOtp(phone: string, code: string): Promise<SmsSendResult> {
+  async sendOtp(
+    phone: string,
+    code: string,
+    otpId?: string,
+  ): Promise<SmsSendResult> {
     return this.sendRaw(
       phone.replace(/^\+/, ''),
       `[UjCha] OTP code: ${code}`,
       '[UjCha] OTP code: ******',
+      otpId,
     );
   }
 
@@ -73,6 +79,7 @@ export class SmsService {
     phone: string,
     message: string,
     logMessage: string = message,
+    otpId?: string,
   ): Promise<SmsSendResult> {
     const apiKey = this.config.get<string>('TEXTBEE_API_KEY');
     const deviceId = this.config.get<string>('TEXTBEE_DEVICE_ID');
@@ -83,7 +90,7 @@ export class SmsService {
     if (!apiKey || !deviceId) {
       this.logger.warn(`[SMS-MOCK] → ${phone} | ${logMessage}`);
       const log = await this.prisma.smsLog.create({
-        data: { phone, message: logMessage, status: 'mock' },
+        data: { phone, message: logMessage, status: 'mock', otpId },
       });
       return { ok: true, logId: log.id };
     }
@@ -135,6 +142,7 @@ export class SmsService {
         status,
         error,
         failedAt: status === 'failed' ? new Date() : undefined,
+        otpId,
       },
     });
     return { ok: status !== 'failed', logId: log.id };
@@ -167,9 +175,9 @@ export class SmsService {
     const ids = [p.smsBatchId, p.smsId].filter(Boolean) as string[];
     let log = ids.length
       ? await this.prisma.smsLog.findFirst({
-          where: { textbeeId: { in: ids } },
-          orderBy: { createdAt: 'desc' },
-        })
+        where: { textbeeId: { in: ids } },
+        orderBy: { createdAt: 'desc' },
+      })
       : null;
 
     // 2) fallback: SĐT + log chưa final trong 1 giờ gần nhất
@@ -210,6 +218,15 @@ export class SmsService {
         }),
       },
     });
+
+    if (next !== 'failed' && log.otpId) {
+      // tính hạn từ lúc SMS thực sự rời máy
+      await this.prisma.otp.updateMany({
+        where: { id: log.otpId, isUsed: false },
+        data: { expiresAt: new Date(Date.now() + this.otpTtlMs()) },
+      });
+    }
+
     this.logger.log(`[SMS-WEBHOOK] ${log.id} ${log.status} → ${next}`);
   }
 
@@ -242,5 +259,12 @@ export class SmsService {
       grouped.map((g) => [g.status, g._count._all]),
     );
     return { items, total, stats };
+  }
+
+  private otpTtlMs(): number {
+    const n = Number(this.config.get<string>(OTP_ENV.EXPIRES_MINUTES));
+    const minutes =
+      Number.isFinite(n) && n > 0 ? n : OTP_DEFAULTS.EXPIRES_MINUTES;
+    return minutes * 60_000;
   }
 }

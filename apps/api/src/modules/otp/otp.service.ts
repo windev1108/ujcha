@@ -13,7 +13,11 @@ import { OTP_DEFAULTS, OTP_ENV } from './config/otp.config';
 import { PrismaService } from '../prisma/prisma.service';
 import { RedisService } from '../redis/redis.service';
 
-export type GenerateOtpResult = { code: string; expiresAt: Date };
+export type GenerateOtpResult = {
+  code: string;
+  expiresAt: Date;
+  otpId: string;
+};
 
 const cooldownKey = (phone: string) => `otp:cooldown:${phone}`;
 const failKey = (phone: string) => `otp:fail:${phone}`;
@@ -25,7 +29,7 @@ export class OtpService {
     private readonly config: ConfigService,
     private readonly fraudService: FraudService,
     private readonly redis: RedisService,
-  ) {}
+  ) { }
 
   async generateOtp(
     phone: string,
@@ -58,11 +62,11 @@ export class OtpService {
     const hashed = await bcrypt.hash(code, this.getBcryptSaltRounds());
     const expiresAt = new Date(Date.now() + this.getOtpExpiryMs());
 
-    await this.prisma.otp.create({
+    const otp = await this.prisma.otp.create({
       data: { phone, code: hashed, expiresAt, requestIp: requestIp || null },
     });
 
-    return { code, expiresAt };
+    return { code, expiresAt, otpId: otp.id };
   }
 
   /** Gọi khi gửi SMS thất bại để user được thử lại ngay. */
@@ -97,9 +101,9 @@ export class OtpService {
       throw new NotFoundException(
         !last
           ? {
-              message: 'Chưa có mã OTP cho số điện thoại này.',
-              code: 'OTP_NOT_FOUND_OR_INACTIVE',
-            }
+            message: 'Chưa có mã OTP cho số điện thoại này.',
+            code: 'OTP_NOT_FOUND_OR_INACTIVE',
+          }
           : last.isUsed
             ? { message: 'Mã OTP đã được sử dụng.', code: 'OTP_ALREADY_USED' }
             : { message: 'Mã OTP đã hết hạn.', code: 'OTP_EXPIRED' },

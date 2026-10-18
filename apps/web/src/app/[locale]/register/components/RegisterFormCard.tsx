@@ -13,6 +13,7 @@ import { useLocalizedHref } from "@/i18n/use-localized-href";
 import { useSendOtpMutation, useRegisterMutation } from "@/services/auth/hooks";
 import { REF_CODE_KEY } from "@/components/common/RefCodeCapture";
 import { useTranslations } from "next-intl";
+import { useOtpCountdown } from "@/hooks/useOtpCountDown";
 
 
 function isValidPhone(phone: string): boolean {
@@ -151,23 +152,6 @@ function localizeError(
     : err.message || fallback;
 }
 const RESEND_COOLDOWN_SECONDS = 60;
-
-
-function useOtpCountdown() {
-  const [seconds, setSeconds] = useState(0);
-  const start = useCallback(
-    (s: number = RESEND_COOLDOWN_SECONDS) => setSeconds(Math.max(1, Math.ceil(s))),
-    [],
-  );
-  useEffect(() => {
-    if (seconds <= 0) return;
-    const timer = setTimeout(() => setSeconds((s) => s - 1), 1000);
-    return () => clearTimeout(timer);
-  }, [seconds]);
-  const mm = String(Math.floor(seconds / 60)).padStart(2, "0");
-  const ss = String(seconds % 60).padStart(2, "0");
-  return { seconds, label: `${mm}:${ss}`, start };
-}
 
 function RegisterContent() {
   const t = useTranslations();

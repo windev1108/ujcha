@@ -8,52 +8,74 @@ type Props = {
   autoFocus?: boolean;
 };
 
+const LEN = 6;
+
+// value có thể chứa khoảng trắng ở ô trống: "12  5 " → ["1","2","","","5",""]
+const toDigits = (v: string) =>
+  Array.from({ length: LEN }, (_, i) => (v[i] && v[i] !== " " ? v[i] : ""));
+
 export function OtpBoxInput({ value, onChange, autoFocus }: Props) {
   const inputRefs = useRef<(HTMLInputElement | null)[]>([]);
 
-  const handleChange = (index: number, char: string) => {
-    const digit = char.replace(/\D/g, "").slice(-1);
-    const next = value.split("");
-    next[index] = digit;
-    const updated = next.join("").slice(0, 6);
-    onChange(updated.padEnd(6, " ").slice(0, 6).trimEnd());
-    if (digit && index < 5) {
-      inputRefs.current[index + 1]?.focus();
+  const emit = (d: string[]) => onChange(d.map((x) => x || " ").join("").trimEnd());
+  const focusAt = (i: number) => inputRefs.current[Math.max(0, Math.min(LEN - 1, i))]?.focus();
+
+  const handleChange = (index: number, raw: string) => {
+    const clean = raw.replace(/\D/g, "");
+    const d = toDigits(value);
+
+    if (!clean) {
+      d[index] = "";
+      emit(d);
+      return;
     }
+
+    // Autofill / gợi ý OTP trên ô đầu: điền nguyên mã
+    if (index === 0 && clean.length > 1) {
+      const code = clean.slice(0, LEN).split("");
+      emit(Array.from({ length: LEN }, (_, i) => code[i] ?? ""));
+      focusAt(code.length);
+      return;
+    }
+
+    d[index] = clean.slice(-1);
+    emit(d);
+    if (index < LEN - 1) focusAt(index + 1);
   };
 
   const handleKeyDown = (index: number, e: KeyboardEvent<HTMLInputElement>) => {
+    const d = toDigits(value);
     if (e.key === "Backspace") {
-      if (value[index]) {
-        const next = value.split("");
-        next[index] = "";
-        onChange(next.join(""));
+      if (d[index]) {
+        d[index] = "";
+        emit(d);
       } else if (index > 0) {
-        inputRefs.current[index - 1]?.focus();
-        const next = value.split("");
-        next[index - 1] = "";
-        onChange(next.join(""));
+        e.preventDefault();
+        d[index - 1] = "";
+        emit(d);
+        focusAt(index - 1);
       }
-    } else if (e.key === "ArrowLeft" && index > 0) {
-      inputRefs.current[index - 1]?.focus();
-    } else if (e.key === "ArrowRight" && index < 5) {
-      inputRefs.current[index + 1]?.focus();
+    } else if (e.key === "ArrowLeft") {
+      focusAt(index - 1);
+    } else if (e.key === "ArrowRight") {
+      focusAt(index + 1);
     }
   };
 
   const handlePaste = (e: ClipboardEvent<HTMLInputElement>) => {
     e.preventDefault();
-    const text = e.clipboardData.getData("text").replace(/\D/g, "").slice(0, 6);
-    onChange(text);
-    const focusIdx = Math.min(text.length, 5);
-    inputRefs.current[focusIdx]?.focus();
+    const text = e.clipboardData.getData("text").replace(/\D/g, "").slice(0, LEN);
+    if (!text) return;
+    emit(Array.from({ length: LEN }, (_, i) => text[i] ?? ""));
+    focusAt(text.length);
   };
 
+  const digits = toDigits(value);
+
   return (
-    <div className="flex gap-2 justify-center" role="group" aria-label="Mã OTP 6 chữ số">
-      {Array.from({ length: 6 }).map((_, i) => {
-        const digit = value[i] ?? "";
-        const filled = digit !== "" && digit !== " ";
+    <div className="flex justify-center gap-2" role="group" aria-label="Mã OTP 6 chữ số">
+      {digits.map((digit, i) => {
+        const filled = digit !== "";
         return (
           <input
             key={i}
@@ -61,8 +83,8 @@ export function OtpBoxInput({ value, onChange, autoFocus }: Props) {
             type="text"
             inputMode="numeric"
             pattern="[0-9]*"
-            maxLength={1}
-            value={filled ? digit : ""}
+            maxLength={i === 0 ? LEN : 1} // ô đầu nhận autofill cả mã
+            value={digit}
             autoFocus={autoFocus && i === 0}
             autoComplete={i === 0 ? "one-time-code" : "off"}
             onChange={(e) => handleChange(i, e.target.value)}

@@ -3,7 +3,7 @@
 import { Link } from "@heroui/react";
 import { AnimatePresence, motion } from "motion/react";
 import { ArrowLeft, CheckCircle2, Eye, EyeOff, Lock, Phone } from "lucide-react";
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { Logo } from "@/components/common/Logo";
 import { AuthSplitLayout } from "@/components/auth/AuthSplitLayout";
 import { PasswordStrengthMeter } from "@/components/auth/PasswordStrengthMeter";
@@ -11,6 +11,8 @@ import { OtpBoxInput } from "@/components/auth/OtpBoxInput";
 import { useLocalizedHref } from "@/i18n/use-localized-href";
 import { useSendOtpMutation, useResetPasswordMutation } from "@/services/auth/hooks";
 import { useTranslations } from "next-intl";
+import { getApiError, localizeError, RESEND_COOLDOWN_SECONDS } from "@/lib/auth-errors";
+import { useOtpCountdown } from "@/hooks/useOtpCountDown";
 
 function resolveApiError(e: unknown, t: (key: string) => string, fallback: string): string {
   const err = e as { response?: { data?: { message?: string; code?: string } }; message?: string };
@@ -18,21 +20,6 @@ function resolveApiError(e: unknown, t: (key: string) => string, fallback: strin
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   if (code) return t(code as any);
   return err.response?.data?.message ?? err.message ?? fallback;
-}
-
-const OTP_SECONDS = 120;
-
-function useOtpCountdown() {
-  const [seconds, setSeconds] = useState(0);
-  const start = () => setSeconds(OTP_SECONDS);
-  useEffect(() => {
-    if (seconds <= 0) return;
-    const timer = setTimeout(() => setSeconds((s) => s - 1), 1000);
-    return () => clearTimeout(timer);
-  }, [seconds]);
-  const mm = String(Math.floor(seconds / 60)).padStart(2, "0");
-  const ss = String(seconds % 60).padStart(2, "0");
-  return { seconds, label: `${mm}:${ss}`, start };
 }
 
 type Step = "phone" | "otp" | "success";
@@ -75,23 +62,45 @@ function ForgotPasswordContent() {
   const [showPwd, setShowPwd] = useState(false);
   const countdown = useOtpCountdown();
 
-  const sendOtp = useSendOtpMutation('reset');
+  const sendOtp = useSendOtpMutation("reset");
   const resetPassword = useResetPasswordMutation();
+  const sendingRef = useRef(false);
+  const sendOtpErrorText = sendOtp.isError ? localizeError(t, sendOtp.error, t("generic_error")) : null;
 
   const pwdMismatch = confirmPwd.length > 0 && newPassword !== confirmPwd;
   const otpReady = otp.replace(/\s/g, "").length === 6;
   const step2Valid = otpReady && newPassword.length >= 6 && newPassword === confirmPwd;
 
-  const handleSendOtp = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!phone.trim()) return;
+  const requestOtp = async (): Promise<boolean> => {
+    if (sendingRef.current) return false;
+    sendingRef.current = true;
     try {
       await sendOtp.mutateAsync(phone.trim());
       countdown.start();
-      setStep("otp");
-    } catch {
-      // error displayed via sendOtp.isError
+      return true;
+    } catch (e) {
+      const { code, retryAfterSeconds } = getApiError(e);
+      if (code === "OTP_COOLDOWN") {
+        sendOtp.reset();
+        countdown.start(retryAfterSeconds ?? RESEND_COOLDOWN_SECONDS);
+        return true; // đã có OTP còn hiệu lực
+      }
+      return false;
+    } finally {
+      sendingRef.current = false;
     }
+  };
+
+  const handleSendOtp = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!phone.trim()) return;
+    if (await requestOtp()) setStep("otp");
+  };
+
+  const handleResend = async () => {
+    setOtp("");
+    resetPassword.reset();
+    await requestOtp();
   };
 
   const handleReset = async (e: React.FormEvent) => {
@@ -147,9 +156,9 @@ function ForgotPasswordContent() {
               </div>
             </div>
 
-            {sendOtp.isError && (
-              <div className="rounded-xl border border-red-100 bg-red-50 px-3.5 py-2.5 text-xs text-red-700">
-                {resolveApiError(sendOtp.error, t, t("generic_error"))}
+            {sendOtpErrorText && (
+              <div role="alert" className="rounded-xl border border-red-100 bg-red-50 px-3.5 py-2.5 text-xs text-red-700">
+                {sendOtpErrorText}
               </div>
             )}
 
@@ -211,9 +220,15 @@ function ForgotPasswordContent() {
               {pwdMismatch && <p className="text-xs text-red-500">{t("password_mismatch")}</p>}
             </div>
 
+            {sendOtpErrorText && (
+              <div role="alert" className="rounded-xl border border-red-100 bg-red-50 px-3.5 py-2.5 text-xs text-red-700">
+                {sendOtpErrorText}
+              </div>
+            )}
+
             {resetPassword.isError && (
-              <div className="rounded-xl border border-red-100 bg-red-50 px-3.5 py-2.5 text-xs text-red-700">
-                {resolveApiError(resetPassword.error, t, t("generic_error"))}
+              <div role="alert" className="rounded-xl border border-red-100 bg-red-50 px-3.5 py-2.5 text-xs text-red-700">
+                {localizeError(t, resetPassword.error, t("generic_error"))}
               </div>
             )}
 
@@ -235,8 +250,7 @@ function ForgotPasswordContent() {
               {countdown.seconds > 0 ? (
                 <span className="tabular-nums text-foreground/40">{t("resend_otp_after", { label: countdown.label })}</span>
               ) : (
-                <button type="button" onClick={() => { sendOtp.mutate(phone.trim()); countdown.start(); }}
-                  disabled={sendOtp.isPending}
+                <button type="button" onClick={handleResend} disabled={sendOtp.isPending}
                   className="font-medium text-[#1a3c34] underline-offset-2 transition hover:underline disabled:opacity-50">
                   {t("resend_otp")}
                 </button>
