@@ -35,8 +35,6 @@ import { usePushSubscription } from "@/hooks/usePushSubscription";
 import { useReorderStore } from "@/store/reorder-store";
 import { extractReorderRequestFromGroupOrder, extractReorderRequestFromOrder, resolveReorderItems } from "@/lib/reorder";
 import { toast } from "sonner";
-import { fetchOrderChatMessages, sendOrderChatMessage } from "@/services/chat/api";
-import { ChatBubble } from "@/components/chat/ChatBubble";
 import { useChatDockStore } from "@/store/chat-dock-store";
 
 // ── formatters ────────────────────────────────────────────────────────────────
