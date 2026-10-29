@@ -53,8 +53,7 @@ function setup(entries: Array<Record<string, unknown>>, participants: Array<Reco
   };
   const gateway = { broadcastCollection: jest.fn() };
   const sheets = { enabled: false };
-  const config = { get: (k: string) => ({ APP_PUBLIC_URL: 'https://ujcha.test', APP_URL: 'https://api.ujcha.test' })[k] };
-  const service = new GroupCollectionService(prisma as never, groupOrders as never, gateway as never, sheets as never, config as never);
+  const service = new GroupCollectionService(prisma as never, groupOrders as never, gateway as never, sheets as never);
   return { service, created, updated, groupOrders, prisma };
 }
 
@@ -111,7 +110,7 @@ describe('GroupCollectionService', () => {
     status: 'pending',
     claimedAt: null,
     paidAt: null,
-    confirmedBy: null,
+    sheetTick: null,
     ...over,
   });
 
@@ -132,40 +131,90 @@ describe('GroupCollectionService', () => {
     sheets.replaceValues = jest.fn();
     sheets.batchUpdate = jest.fn();
     sheets.sheetIds = jest.fn().mockResolvedValue([0]);
-    (ctx.prisma as unknown as Record<string, unknown>).hostPayoutProfile = { findUnique: jest.fn().mockResolvedValue(null) };
+    sheets.protectedRanges = jest
+      .fn()
+      .mockResolvedValue([{ protectedRangeId: 7, unprotectedRanges: [{ sheetId: 0, startRowIndex: 6, startColumnIndex: 50, endColumnIndex: 51 }] }]);
+    // Không gọi mạng trong test: ma trận QR 21×21 giả.
+    (ctx.service as unknown as { qrMatrix: jest.Mock }).qrMatrix = jest
+      .fn()
+      .mockResolvedValue(Array.from({ length: 21 }, (_, r) => Array.from({ length: 21 }, (_, c) => (r + c) % 2 === 0)));
     const sync = () => (ctx.service as unknown as { syncSheetNow: (t: string) => Promise<void> }).syncSheetNow('tok');
     return { ...ctx, sheets, sync };
   }
 
-  // Bố cục cột: STT, tên, món, số tiền, link QR riêng, nội dung CK, tick, trạng thái, giờ xác nhận.
-  const COL = { qr: 4, content: 5, tick: 6, status: 7, paidAt: 8 };
+  // Bố cục cột của sheet: A–D chữ, 45 cột hẹp vẽ QR, rồi nội dung / tick / trạng thái / giờ xác nhận.
+  const COL = { qr: 4, content: 49, tick: 50, status: 51, paidAt: 52 };
 
-  it('lists each member with their items, a link to their OWN QR page and a tick box', async () => {
+  it('lists each member with their items, the QR drawn right in their row and a tick box', async () => {
     const { sheets, sync } = withSheet(
-      [entry({}), entry({ id: 'e2', participantId: 'm2', name: 'Lan', code: 'UJLANLAN', status: 'paid', confirmedBy: 'auto', paidAmount: new Prisma.Decimal(19_000), paidAt: new Date() })],
+      [entry({}), entry({ id: 'e2', participantId: 'm2', name: 'Lan', code: 'UJLANLAN', status: 'paid', paidAmount: new Prisma.Decimal(19_000), paidAt: new Date() })],
       [],
     );
     await sync();
     const rows = sheets.replaceValues.mock.calls[0][2] as unknown[][];
-    expect(rows[5]).toEqual([
-      'STT', 'Thành viên', 'Món', 'Số tiền', 'Mã QR', 'Nội dung chuyển khoản', '☑ Đã chuyển', 'Trạng thái', 'Xác nhận lúc',
-    ]);
-    const [phu, lan] = [rows[6], rows[7]];
+    expect(rows[5][0]).toBe('STT');
+    expect(rows[5][COL.qr]).toBe('Mã QR — quét bằng app ngân hàng');
+    expect(rows[5][COL.tick]).toBe('☑ Đã chuyển');
+
+    // Phú còn nợ → khối cao 25 dòng (21 chấm + viền 2 mỗi bên); Lan đã trả → 1 dòng ngay sau.
+    const phu = rows[6];
+    const lan = rows[6 + 25];
     expect(phu[2]).toBe('2× Cacao Kem Muối\n    Size M · Có đá · + Trân châu');
-    // Không nhúng nhiều mã QR cạnh nhau — mỗi người mở trang chỉ có mã của mình.
-    expect(phu[COL.qr]).toBe('=HYPERLINK("https://ujcha.test/vi/group-order/tok/collect?entry=e1"; "Mở mã QR của bạn")');
+    expect(phu[COL.content]).toBe('UJABCDEF PHU');
     expect(phu[COL.tick]).toBe(false);
-    expect(lan[COL.qr]).toBe('');
+    expect(rows.slice(7, 31).every((r) => r.length === 0)).toBe(true);
+    expect(lan[1]).toBe('Lan');
     expect(lan[COL.tick]).toBe(true);
-    expect(lan[COL.status]).toBe('Đã nhận (tự đối soát)');
     expect(rows[2]).toEqual([null, 'Đã nhận', 19_000, '1/2 người']);
-    expect(JSON.stringify(sheets.batchUpdate.mock.calls.at(-1)![1])).not.toContain('"red":0,"green":0,"blue":0');
+
+    const reqs = JSON.stringify(sheets.batchUpdate.mock.calls.at(-1)![1]);
+    // Không còn link ra ngoài — QR là các ô tô màu, chụp màn hình quét được.
+    expect(reqs).not.toContain('HYPERLINK');
+    expect(reqs).toContain('"backgroundColor":{"red":0,"green":0,"blue":0}');
   });
 
-  /** Một dòng đúng như server đã ghi. */
-  const sheetRow = (name: string, code: string, tick: boolean, entryId = 'e1', over: Partial<Record<number, unknown>> = {}) => {
-    const row: unknown[] = [1, name, '', 19_000];
-    row[COL.qr] = `=HYPERLINK("https://ujcha.test/vi/group-order/tok/collect?entry=${entryId}"; "Mở mã QR của bạn")`;
+  it('moves the tickable column of a sheet made with the old link layout', async () => {
+    const { sheets, sync } = withSheet([entry({})], []);
+    sheets.protectedRanges.mockResolvedValue([
+      { protectedRangeId: 7, unprotectedRanges: [{ sheetId: 0, startRowIndex: 6, startColumnIndex: 6, endColumnIndex: 7 }] },
+    ]);
+    await sync();
+    expect(sheets.batchUpdate.mock.calls[0][1]).toEqual([
+      {
+        updateProtectedRange: {
+          protectedRange: {
+            protectedRangeId: 7,
+            unprotectedRanges: [{ sheetId: 0, startRowIndex: 6, startColumnIndex: COL.tick, endColumnIndex: COL.tick + 1 }],
+          },
+          fields: 'unprotectedRanges',
+        },
+      },
+    ]);
+  });
+
+  it('paints the QR in the narrow QR columns of the member row', async () => {
+    const { sheets, sync } = withSheet([entry({})], []);
+    await sync();
+    const reqs = sheets.batchUpdate.mock.calls.at(-1)![1] as Array<{
+      updateCells?: { start: { rowIndex: number; columnIndex: number }; rows: Array<{ values: Array<{ userEnteredFormat: { backgroundColor: { red: number } } }> }> };
+    }>;
+    const grid = reqs.find((r) => r.updateCells?.start.columnIndex === COL.qr)!.updateCells!;
+    expect(grid.start.rowIndex).toBe(6);
+    expect(grid.rows).toHaveLength(25);
+    expect(grid.rows[0].values).toHaveLength(45);
+    const isDark = (r: number, c: number) => grid.rows[r].values[c].userEnteredFormat.backgroundColor.red === 0;
+    expect(isDark(0, 0)).toBe(false); // viền trắng
+    expect(isDark(2, 2)).toBe(true); // module (0,0) của ma trận giả là đen
+    expect(isDark(2, 3)).toBe(false);
+  });
+
+  /** Một dòng đầu khối của một người, đúng như server đã ghi. */
+  const sheetRow = (name: string, code: string, tick: boolean, over: Partial<Record<number, unknown>> = {}) => {
+    const row: unknown[] = [];
+    row[0] = 1;
+    row[1] = name;
+    row[2] = '';
+    row[3] = 19_000;
     row[COL.content] = `${code} ${name.toUpperCase()}`;
     row[COL.tick] = tick;
     row[COL.status] = '';
@@ -173,94 +222,47 @@ describe('GroupCollectionService', () => {
     return row;
   };
 
-  it('picks up ticks members made in the sheet before rewriting it', async () => {
+  const statusChanges = (updated: Array<Record<string, unknown>>) => updated.filter((u) => 'status' in u);
+
+  it('picks up ticks members made in the sheet, wherever their row ended up', async () => {
     const { sync, updated, sheets } = withSheet(
-      [entry({}), entry({ id: 'e2', name: 'Lan', code: 'UJLANLAN', status: 'claimed' })],
-      [sheetRow('Phu', 'UJABCDEF', true), sheetRow('Lan', 'UJLANLAN', false, 'e2')],
+      [entry({ sheetTick: false }), entry({ id: 'e2', name: 'Lan', code: 'UJLANLAN', status: 'claimed', sheetTick: true })],
+      [sheetRow('Phu', 'UJABCDEF', true), [], [], [], sheetRow('Lan', 'UJLANLAN', false)],
     );
     await sync();
-    expect(sheets.getValues).toHaveBeenCalledWith('sheet-1', 'Thu tiền!A7:I', 'FORMULA');
-    expect(updated).toEqual([
-      expect.objectContaining({ id: 'e1', status: 'claimed' }),
-      expect.objectContaining({ id: 'e2', status: 'pending', claimedAt: null }),
+    expect(sheets.getValues).toHaveBeenCalledWith('sheet-1', 'Thu tiền!A7:BA', 'FORMULA');
+    expect(statusChanges(updated)).toEqual([
+      expect.objectContaining({ id: 'e1', status: 'claimed', sheetTick: true }),
+      expect.objectContaining({ id: 'e2', status: 'pending', claimedAt: null, sheetTick: false }),
     ]);
   });
 
-  it('flags a sheet whose amount, QR link or rows were edited so it gets rewritten', async () => {
+  it('keeps a "paid" claim made in the app even though the sheet box is still unticked', async () => {
+    // Thành viên bấm "Tôi đã chuyển khoản" trong app: ô trên bảng vẫn là giá trị cũ hệ thống ghi (false).
+    const { sync, updated, sheets } = withSheet(
+      [entry({ status: 'claimed', sheetTick: false }), entry({ id: 'e2', name: 'Lan', code: 'UJLANLAN', status: 'claimed' })],
+      [sheetRow('Phu', 'UJABCDEF', false), [], [], [], sheetRow('Lan', 'UJLANLAN', false)],
+    );
+    await sync();
+    expect(statusChanges(updated)).toEqual([]);
+    const rows = sheets.replaceValues.mock.calls[0][2] as unknown[][];
+    expect(rows[6][COL.tick]).toBe(true);
+    // Ghi nhớ giá trị vừa ghi để lần đọc sau không hiểu nhầm.
+    expect(updated).toContainEqual(expect.objectContaining({ id: { in: ['e1', 'e2'] }, sheetTick: true }));
+  });
+
+  it('flags a sheet whose name, amount or rows were edited so it gets rewritten', async () => {
     const pull = async (rows: unknown[][]) => {
       const { service, prisma } = withSheet([], rows);
       const c = await prisma.groupCollection.findUnique();
       c.entries = [entry({ name: 'Phu' })];
       return (service as unknown as { pullTicks: (c: unknown) => Promise<{ tampered: boolean }> }).pullTicks(c);
     };
-    expect((await pull([sheetRow('Phu', 'UJABCDEF', false)])).tampered).toBe(false);
-    expect((await pull([sheetRow('Phu', 'UJABCDEF', false, 'e1', { 3: 1 })])).tampered).toBe(true);
-    expect((await pull([sheetRow('Phu', 'UJABCDEF', false, 'e1', { 4: '=HYPERLINK("https://evil.example/qr"; "Mở mã QR của bạn")' })])).tampered).toBe(true);
+    expect((await pull([sheetRow('Phu', 'UJABCDEF', false), [], []])).tampered).toBe(false);
+    expect((await pull([sheetRow('Phu', 'UJABCDEF', false, { 3: 1 })])).tampered).toBe(true);
     expect((await pull([sheetRow('Phu', 'UJABCDEF', false), ['', 'Kẻ lạ']])).tampered).toBe(true);
+    expect((await pull([])).tampered).toBe(true);
   });
-
-  describe('SePay auto-confirm (host account)', () => {
-    function webhookSetup(entryOver: Record<string, unknown> = {}) {
-      const ctx = setup([], []);
-      const p = ctx.prisma as unknown as Record<string, Record<string, jest.Mock>> & { $transaction: jest.Mock };
-      p.hostPayoutProfile = {
-        findUnique: jest.fn().mockResolvedValue({ id: 'pp1', userId: 'u-host', webhookToken: 'wt', webhookSecret: 'secret-key' }),
-        update: jest.fn(),
-      };
-      const e = entry({ amount: new Prisma.Decimal(19_000), ...entryOver });
-      p.groupCollection.findMany = jest.fn().mockResolvedValue([
-        { id: 'c1', accountNumber: '0123456789', entries: [e], groupOrder: { token: 'tok' } },
-      ]);
-      const txCreate = jest.fn();
-      const entryUpdate = jest.fn();
-      p.$transaction = jest.fn(async (fn: (tx: unknown) => unknown) =>
-        fn({
-          groupCollectionTransaction: { create: txCreate },
-          groupCollectionEntry: { findUniqueOrThrow: jest.fn().mockResolvedValue(e), update: entryUpdate },
-        }),
-      );
-      jest.spyOn(ctx.service as never, 'broadcast' as never).mockResolvedValue({} as never);
-      return { ...ctx, txCreate, entryUpdate };
-    }
-    const payload = (over: Record<string, unknown> = {}) => ({
-      id: 9001,
-      transferType: 'in',
-      transferAmount: 19_000,
-      content: 'MBVCB.123 UJ-ABCDEF PHU chuyen tien',
-      accountNumber: '0123456789',
-      ...over,
-    });
-
-    it('marks the matching member paid when the transfer lands, recording who confirmed it', async () => {
-      const { service, txCreate, entryUpdate } = webhookSetup();
-      const res = await service.handleHostWebhook('wt', 'Apikey secret-key', payload());
-      expect(res.success).toBe(true);
-      expect(txCreate).toHaveBeenCalledWith({
-        data: expect.objectContaining({ entryId: 'e1', providerTxId: '9001', hostUserId: 'u-host' }),
-      });
-      expect(entryUpdate).toHaveBeenCalledWith({
-        where: { id: 'e1' },
-        data: expect.objectContaining({ status: 'paid', confirmedBy: 'auto' }),
-      });
-    });
-
-    it('keeps a short transfer as partial payment', async () => {
-      const { service, entryUpdate } = webhookSetup();
-      await service.handleHostWebhook('wt', 'Apikey secret-key', payload({ transferAmount: 10_000 }));
-      const data = entryUpdate.mock.calls[0][0].data;
-      expect(Number(data.paidAmount)).toBe(10_000);
-      expect(data.status).toBeUndefined();
-    });
-
-    it('rejects a wrong API key and ignores transfers to another account', async () => {
-      const { service, txCreate } = webhookSetup();
-      expect((await service.handleHostWebhook('wt', 'Apikey nope', payload())).message).toBe('Unauthorized');
-      await service.handleHostWebhook('wt', 'Apikey secret-key', payload({ accountNumber: '999' }));
-      await service.handleHostWebhook('wt', 'Apikey secret-key', payload({ content: 'tien an trua' }));
-      expect(txCreate).not.toHaveBeenCalled();
-    });
-  });
-
   describe('sheet cleanup', () => {
     const NOW = new Date('2026-11-10T03:00:00.000Z');
     const daysAgo = (n: number) => new Date(NOW.getTime() - n * 24 * 60 * 60 * 1000);

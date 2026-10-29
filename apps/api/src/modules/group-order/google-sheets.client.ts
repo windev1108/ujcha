@@ -89,7 +89,8 @@ export class GoogleSheetsClient {
     await this.request({
       url: `${SHEETS}/${spreadsheetId}/values/${encodeURIComponent(`${range}!A1`)}`,
       method: 'PUT',
-      params: { valueInputOption: 'USER_ENTERED' },
+      // RAW: ghi đúng giá trị — USER_ENTERED tự đổi tên kiểu "0123" thành số, đọc lại lệch và bị coi là bảng bị sửa.
+      params: { valueInputOption: 'RAW' },
       data: { values: rows.map((r) => r.map((v) => v ?? '')) },
     });
   }
@@ -117,6 +118,24 @@ export class GoogleSheetsClient {
       params: { fields: 'sheets.properties.sheetId' },
     });
     return res.sheets.map((x) => x.properties.sheetId);
+  }
+
+  /** Vùng khoá của một tab, kèm các vùng được mở cho người sửa. */
+  async protectedRanges(
+    spreadsheetId: string,
+    gridId: number,
+  ): Promise<Array<{ protectedRangeId: number; unprotectedRanges?: Array<Record<string, number>> }>> {
+    const res = await this.request<{
+      sheets: Array<{
+        properties: { sheetId: number };
+        protectedRanges?: Array<{ protectedRangeId: number; unprotectedRanges?: Array<Record<string, number>> }>;
+      }>;
+    }>({
+      url: `${SHEETS}/${spreadsheetId}`,
+      method: 'GET',
+      params: { fields: 'sheets(properties.sheetId,protectedRanges(protectedRangeId,unprotectedRanges))' },
+    });
+    return res.sheets.find((x) => x.properties.sheetId === gridId)?.protectedRanges ?? [];
   }
 
   /**

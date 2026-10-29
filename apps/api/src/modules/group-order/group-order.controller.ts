@@ -1,7 +1,6 @@
 import {
   Body,
   Controller,
-  Delete,
   Get,
   HttpCode,
   Param,
@@ -62,20 +61,6 @@ export class GroupOrderController {
   @Get('me/payout-profile')
   getPayoutProfile(@Req() req: any) {
     return this.collections.getPayoutProfile(req.user.userId as string);
-  }
-
-  /** Tuỳ chọn nâng cao: tạo URL webhook + API key để dán vào SePay (gọi lại = tạo key mới). */
-  @UseGuards(JwtAuthGuard)
-  @Post('me/payout-profile/sepay')
-  @HttpCode(200)
-  enableAutoConfirm(@Req() req: any) {
-    return this.collections.enableAutoConfirm(req.user.userId as string);
-  }
-
-  @UseGuards(JwtAuthGuard)
-  @Delete('me/payout-profile/sepay')
-  disableAutoConfirm(@Req() req: any) {
-    return this.collections.disableAutoConfirm(req.user.userId as string);
   }
 
   @Get(':token')

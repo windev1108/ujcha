@@ -60,7 +60,7 @@ describe('GoogleSheetsClient', () => {
     await client.replaceValues('S1', 'Thu tiền', [['A', 1, null]]);
     expect(calls[0].url).toBe(`https://sheets.googleapis.com/v4/spreadsheets/S1/values/${encodeURIComponent("'Thu tiền'")}:clear`);
     expect(calls[1]).toEqual(
-      expect.objectContaining({ method: 'PUT', params: { valueInputOption: 'USER_ENTERED' }, data: { values: [['A', 1, '']] } }),
+      expect.objectContaining({ method: 'PUT', params: { valueInputOption: 'RAW' }, data: { values: [['A', 1, '']] } }),
     );
   });
 

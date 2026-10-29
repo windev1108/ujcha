@@ -3,7 +3,6 @@ import {
   Controller,
   Headers,
   HttpCode,
-  Param,
   Post,
   type RawBodyRequest,
   Req,
@@ -11,15 +10,11 @@ import {
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import { SepayWebhookPayloadDto } from './dto/sepay-webhook-payload.dto';
 import { SepayWebhookService } from './sepay-webhook.service';
-import { GroupCollectionService } from '../group-order/group-collection.service';
 
 @ApiTags('webhooks')
 @Controller('webhooks')
 export class SepayWebhookController {
-  constructor(
-    private readonly service: SepayWebhookService,
-    private readonly collections: GroupCollectionService,
-  ) {}
+  constructor(private readonly service: SepayWebhookService) {}
 
   @Post('sepay')
   @HttpCode(200)
@@ -35,20 +30,5 @@ export class SepayWebhookController {
   ) {
     const rawBody = req.rawBody?.toString('utf8') ?? JSON.stringify(payload);
     return this.service.handle(payload, rawBody, authHeader);
-  }
-
-  /**
-   * Webhook SePay của tài khoản CHỦ NHÓM (tuỳ chọn nâng cao trong phòng thu tiền) — tự đối soát
-   * thành viên chuyển khoản trả lại chủ nhóm. Xác thực bằng API key riêng của chủ nhóm.
-   */
-  @Post('sepay/host/:webhookToken')
-  @HttpCode(200)
-  @ApiOperation({ summary: 'SePay webhook — tài khoản nhận tiền của chủ nhóm (phòng thu tiền)' })
-  handleHostWebhook(
-    @Param('webhookToken') webhookToken: string,
-    @Body() payload: SepayWebhookPayloadDto,
-    @Headers('authorization') authHeader: string | undefined,
-  ) {
-    return this.collections.handleHostWebhook(webhookToken, authHeader, payload);
   }
 }

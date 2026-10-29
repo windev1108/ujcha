@@ -1,7 +1,6 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useSearchParams } from "next/navigation";
 import { AnimatePresence, motion } from "motion/react";
 import { io } from "socket.io-client";
 import { useTranslations } from "next-intl";
@@ -10,7 +9,6 @@ import {
   ArrowLeft,
   Check,
   CheckCircle2,
-  ChevronDown,
   Clock,
   Copy,
   Crown,
@@ -23,7 +21,6 @@ import {
   Share2,
   Undo2,
   Wallet,
-  Zap,
 } from "lucide-react";
 import { Link } from "@/i18n/navigation";
 import { ROUTES } from "@/lib/routes";
@@ -34,8 +31,6 @@ import { VN_BANKS, bankLabel, buildTransferQrUrl } from "@/lib/banks";
 import {
   claimGroupCollectionEntry,
   confirmGroupCollectionEntry,
-  disableAutoConfirm,
-  enableAutoConfirm,
   downloadGroupCollectionXlsx,
   fetchGroupCollection,
   fetchGroupOrder,
@@ -46,7 +41,6 @@ import {
   type GroupCollectionEntry,
   type GroupCollectionView,
   type GroupOrderState,
-  type PayoutProfile,
 } from "@/services/group-order/api";
 
 const SESSION_KEY = (token: string) => `group_order_session_${token}`;
@@ -78,7 +72,6 @@ function useCopy() {
 
 export function CollectRoomShell({ token }: { token: string }) {
   const t = useTranslations();
-  const entryParam = useSearchParams().get("entry");
   const accessToken = useAuthStore((s) => s.accessToken);
   const [group, setGroup] = useState<GroupOrderState | null>(null);
   const [view, setView] = useState<GroupCollectionView | null>(null);
@@ -158,10 +151,8 @@ export function CollectRoomShell({ token }: { token: string }) {
     () => collection?.entries.find((e) => e.participantId === me?.id) ?? null,
     [collection, me?.id],
   );
-  // Mở từ link "Mã QR của bạn" trong bảng: chỉ hiện đúng một mã, tránh quét nhầm mã người khác.
-  const personalEntry = !isHost && entryParam ? (collection?.entries.find((e) => e.id === entryParam) ?? null) : null;
   const focusEntry =
-    personalEntry ?? collection?.entries.find((e) => e.id === selectedId) ?? (isHost ? null : myEntry);
+    collection?.entries.find((e) => e.id === selectedId) ?? (isHost ? null : myEntry);
 
   const run = useCallback(
     async (id: string, fn: () => Promise<GroupCollectionView>) => {
@@ -244,27 +235,16 @@ export function CollectRoomShell({ token }: { token: string }) {
 
         {collection && (
           <>
-            {personalEntry ? (
-              <Link
-                href={ROUTES.GROUP_ORDER_COLLECT(token)}
-                className="inline-flex items-center gap-1 self-start text-sm font-semibold text-[#1a3c34] hover:underline"
-              >
-                {t("collect_personal_see_all")}
-              </Link>
-            ) : (
-              <ProgressCard
-                collection={collection}
-                isHost={isHost}
-                token={token}
-                sessionToken={sessionToken}
-                sheetsEnabled={view.sheetsEnabled}
-                onEditBank={() => setEditingBank(true)}
-              />
-            )}
+            <ProgressCard
+              collection={collection}
+              isHost={isHost}
+              token={token}
+              sessionToken={sessionToken}
+              sheetsEnabled={view.sheetsEnabled}
+              onEditBank={() => setEditingBank(true)}
+            />
 
-            {isHost && accessToken && <AutoConfirmCard collection={collection} />}
-
-            {!personalEntry && (isHost ? view.sheetsEnabled : !!collection.sheetUrl) && (
+            {(isHost ? view.sheetsEnabled : !!collection.sheetUrl) && (
               <SheetCard
                 collection={collection}
                 isHost={isHost}
@@ -286,12 +266,12 @@ export function CollectRoomShell({ token }: { token: string }) {
                   isHost={isHost}
                   busy={busyId === focusEntry.id}
                   onClaim={() => void run(focusEntry.id, () => claimGroupCollectionEntry(token, focusEntry.id))}
-                  onClose={!personalEntry && (isHost || focusEntry.id !== myEntry?.id) ? () => setSelectedId(null) : undefined}
+                  onClose={isHost || focusEntry.id !== myEntry?.id ? () => setSelectedId(null) : undefined}
                 />
               )}
             </AnimatePresence>
 
-            {!personalEntry && <EntryList
+            <EntryList
               collection={collection}
               isHost={isHost}
               myEntryId={myEntry?.id ?? null}
@@ -302,7 +282,7 @@ export function CollectRoomShell({ token }: { token: string }) {
                 if (!sessionToken) return;
                 void run(id, () => confirmGroupCollectionEntry(token, sessionToken, id, paid));
               }}
-            />}
+            />
           </>
         )}
       </div>
@@ -650,140 +630,6 @@ function SheetCard({
   );
 }
 
-/**
- * Tuỳ chọn nâng cao: chủ nhóm nối SePay của tài khoản nhận tiền → tiền vào là tự xác nhận.
- * Không bật thì phòng vẫn chạy bằng xác nhận tay như cũ.
- */
-function AutoConfirmCard({ collection }: { collection: GroupCollection }) {
-  const t = useTranslations();
-  const { copied, copy } = useCopy();
-  const [open, setOpen] = useState(collection.autoConfirm);
-  const [busy, setBusy] = useState(false);
-  const [profile, setProfile] = useState<PayoutProfile | null>(null);
-
-  useEffect(() => {
-    if (!open) return;
-    void fetchMyPayoutProfile()
-      .then(setProfile)
-      .catch(() => undefined);
-  }, [open, collection.autoConfirm]);
-
-  const act = async (fn: () => Promise<PayoutProfile | null>) => {
-    setBusy(true);
-    try {
-      setProfile(await fn());
-    } catch (err) {
-      toast.error(extractErrorMessage(err) ?? t("collect_error"));
-    } finally {
-      setBusy(false);
-    }
-  };
-  const auto = profile?.autoConfirm;
-  const enabled = !!auto?.enabled;
-
-  return (
-    <div className="rounded-3xl border border-black/6 bg-white p-5 shadow-[0_4px_20px_-8px_rgba(0,0,0,0.1)] sm:p-6">
-      <button type="button" onClick={() => setOpen((v) => !v)} className="flex w-full items-start gap-3 text-left" aria-expanded={open}>
-        <span className={`flex size-11 shrink-0 items-center justify-center rounded-full ${collection.autoConfirm ? "bg-[#1a3c34] text-white" : "bg-[#1a3c34]/8 text-[#1a3c34]"}`}>
-          <Zap className="size-5" />
-        </span>
-        <span className="min-w-0 flex-1">
-          <span className="flex flex-wrap items-center gap-2">
-            <span className="text-[10px] font-semibold uppercase tracking-[0.2em] text-muted">{t("collect_auto_eyebrow")}</span>
-            <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ring-1 ${collection.autoConfirm ? "bg-green-50 text-green-700 ring-green-200" : "bg-surface-card text-foreground/55 ring-black/6"}`}>
-              {collection.autoConfirm ? t("collect_auto_on") : t("collect_auto_optional")}
-            </span>
-          </span>
-          <span className="mt-0.5 block text-base font-semibold text-foreground">{t("collect_auto_title")}</span>
-          <span className="mt-0.5 block text-sm text-foreground/60">{t("collect_auto_desc")}</span>
-        </span>
-        <ChevronDown className={`mt-1 size-4 shrink-0 text-foreground/40 transition-transform ${open ? "rotate-180" : ""}`} />
-      </button>
-
-      {open && (
-        <div className="mt-4 space-y-4 border-t border-black/6 pt-4">
-          {!profile ? (
-            <Loader2 className="mx-auto size-5 animate-spin text-foreground/30" />
-          ) : !enabled ? (
-            <>
-              <ol className="list-decimal space-y-1.5 pl-5 text-sm text-foreground/70">
-                <li>{t("collect_auto_step_register", { account: `${bankLabel(collection.bankCode)} · ${collection.accountNumber}` })}</li>
-                <li>{t("collect_auto_step_enable")}</li>
-                <li>{t("collect_auto_step_paste")}</li>
-              </ol>
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => void act(enableAutoConfirm)}
-                className="inline-flex h-11 items-center gap-2 rounded-full bg-[#1a3c34] px-6 text-[15px] font-semibold text-white hover:opacity-90 disabled:opacity-60"
-              >
-                {busy ? <Loader2 className="size-4 animate-spin" /> : <Zap className="size-4" />}
-                {t("collect_auto_enable")}
-              </button>
-              <p className="text-xs text-foreground/45">{t("collect_auto_manual_note")}</p>
-            </>
-          ) : (
-            <>
-              <p className="text-sm text-foreground/70">{t("collect_auto_paste_intro")}</p>
-              <div className="divide-y divide-black/6 rounded-2xl border border-black/6">
-                {[
-                  { key: "url", label: t("collect_auto_url"), value: auto!.webhookUrl! },
-                  { key: "auth", label: t("collect_auto_auth"), value: "API Key" },
-                  { key: "key", label: t("collect_auto_key"), value: auto!.apiKey! },
-                ].map((row) => (
-                  <div key={row.key} className="flex items-center gap-3 px-4 py-2.5 text-sm">
-                    <span className="w-20 shrink-0 text-foreground/50">{row.label}</span>
-                    <span className="min-w-0 flex-1 break-all font-mono text-[13px] text-foreground">{row.value}</span>
-                    {row.key !== "auth" && (
-                      <button
-                        type="button"
-                        onClick={() => void copy(`auto-${row.key}`, row.value)}
-                        aria-label={t("collect_copy")}
-                        className="inline-flex h-8 shrink-0 items-center gap-1 rounded-full bg-surface-card px-2.5 text-xs font-semibold text-foreground/70 hover:bg-black/8"
-                      >
-                        {copied === `auto-${row.key}` ? <Check className="size-3.5 text-emerald-600" /> : <Copy className="size-3.5" />}
-                      </button>
-                    )}
-                  </div>
-                ))}
-              </div>
-              <ol className="list-decimal space-y-1.5 pl-5 text-sm text-foreground/70">
-                <li>{t("collect_auto_sepay_step1")}</li>
-                <li>{t("collect_auto_sepay_step2")}</li>
-                <li>{t("collect_auto_sepay_step3")}</li>
-              </ol>
-              <p className={`flex items-center gap-1.5 text-xs font-semibold ${auto!.lastWebhookAt ? "text-emerald-700" : "text-amber-700"}`}>
-                {auto!.lastWebhookAt ? <CheckCircle2 className="size-3.5" /> : <Clock className="size-3.5" />}
-                {auto!.lastWebhookAt
-                  ? t("collect_auto_last", { time: new Date(auto!.lastWebhookAt).toLocaleString("vi-VN") })
-                  : t("collect_auto_waiting")}
-              </p>
-              <div className="flex flex-wrap gap-2">
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={() => void act(enableAutoConfirm)}
-                  className="inline-flex h-10 items-center gap-1.5 rounded-full border border-black/16 bg-white px-4 text-sm font-semibold text-foreground hover:bg-black/4 disabled:opacity-60"
-                >
-                  {t("collect_auto_rotate")}
-                </button>
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={() => void act(disableAutoConfirm)}
-                  className="inline-flex h-10 items-center gap-1.5 rounded-full px-4 text-sm font-semibold text-red-600 hover:bg-red-50 disabled:opacity-60"
-                >
-                  {t("collect_auto_disable")}
-                </button>
-              </div>
-            </>
-          )}
-        </div>
-      )}
-    </div>
-  );
-}
-
 function PayCard({
   entry,
   collection,
@@ -864,17 +710,7 @@ function PayCard({
             ))}
           </div>
 
-          {entry.paidAmount > 0 && (
-            <p className="rounded-2xl bg-amber-50 px-4 py-3 text-sm font-semibold text-amber-800 ring-1 ring-amber-200">
-              {t("collect_pay_partial", { paid: fmtVnd(entry.paidAmount), rest: fmtVnd(entry.amount - entry.paidAmount) })}
-            </p>
-          )}
-          {collection.autoConfirm && entry.status !== "claimed" ? (
-            <div className="flex items-start gap-2 rounded-2xl bg-[#f0faf6] px-4 py-3 text-sm text-[#1a3c34] ring-1 ring-[#1a3c34]/10">
-              <Zap className="mt-0.5 size-4 shrink-0" />
-              <span>{t("collect_pay_auto_note")}</span>
-            </div>
-          ) : entry.status === "claimed" ? (
+          {entry.status === "claimed" ? (
             <div className="flex items-center justify-center gap-2 rounded-full bg-blue-50 px-4 py-3 text-sm font-semibold text-blue-700 ring-1 ring-blue-200">
               <Loader2 className="size-4 animate-spin" /> {t("collect_pay_waiting_host")}
             </div>
@@ -959,12 +795,8 @@ function EntryList({
                   <span className="mt-0.5 flex items-center gap-2">
                     <span className="text-sm font-bold tabular-nums text-[#1a3c34]">{fmtVnd(e.amount)}</span>
                     <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold ring-1 ${STATUS_STYLE[e.status]}`}>
-                      {e.status === "paid" && (e.confirmedBy === "auto" ? <Zap className="size-3" /> : <Check className="size-3" />)}
-                      {e.status === "paid" && e.confirmedBy === "auto"
-                        ? t("collect_status_paid_auto")
-                        : e.status !== "paid" && e.paidAmount > 0
-                          ? t("collect_status_partial", { paid: fmtVnd(e.paidAmount) })
-                          : statusLabel[e.status]}
+                      {e.status === "paid" && <Check className="size-3" />}
+                      {statusLabel[e.status]}
                     </span>
                   </span>
                 </span>
