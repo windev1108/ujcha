@@ -628,7 +628,9 @@ export class OrderService {
 
       if (pointsToSpend > 0 && userId) {
         if (paymentStatusOnCreate === PaymentStatus.paid) {
-          await this.pointService.spendReservedPointsTx(
+          // Trừ thẳng, không qua "giữ": dùng spendReservedPointsTx ở đây sẽ nhả nhầm khoá
+          // điểm của các đơn khác đang chờ thanh toán.
+          await this.pointService.spendPointsTx(
             tx,
             userId,
             pointsToSpend,
@@ -818,6 +820,10 @@ export class OrderService {
 
     const updated = await this.prisma.$transaction(
       async (tx) => {
+        // Hoàn thành mà không kèm "đã thanh toán" vẫn phải trừ điểm khách đã giữ cho đơn.
+        if (dto.status === OrderStatus.completed) {
+          await this.pointService.settleOrderReservedPointsTx(tx, orderId);
+        }
         const result = await tx.order.update({
           where: { id: orderId },
           data: {

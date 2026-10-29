@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { Prisma, type PointConfig } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
+import { findLiveCampaign } from './point-campaign.schedule';
 
 /** Giá trị dùng khi tích điểm từ đơn (campaign override earnPercent). */
 export type ResolvedPointPolicy = {
@@ -39,16 +40,7 @@ export class PointPolicyService {
       return null;
     }
 
-    const campaigns = await this.prisma.pointCampaign.findMany({
-      where: {
-        isActive: true,
-        startAt: { lte: now },
-        endAt: { gte: now },
-      },
-      orderBy: [{ earnPercent: 'desc' }, { createdAt: 'desc' }],
-    });
-
-    const activeCampaign = campaigns[0] ?? null;
+    const activeCampaign = await findLiveCampaign(this.prisma, now);
     const effectiveEarnPercent = activeCampaign
       ? activeCampaign.earnPercent
       : config.earnPercent;

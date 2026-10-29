@@ -3,18 +3,19 @@
 import { Button, Card, CardContent, Switch, Table, Text } from "@heroui/react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { AxiosError } from "axios";
-import { Pencil, Plus } from "lucide-react";
+import { Pencil, Plus, Repeat, Trash2 } from "lucide-react";
 import { useState } from "react";
 
 import { useAppDialog } from "@/components/common/app-dialog-provider";
 import { adminKeys } from "@/services/admin/keys";
 import {
+  deletePointCampaign,
   fetchPointCampaigns,
   togglePointCampaign,
 } from "@/services/admin/points-api";
 import type { PointCampaignSerialized } from "@/services/admin/types";
 
-import { PointCampaignModal } from "./PointCampaignModal";
+import { PointCampaignModal, WEEKDAY_LABELS } from "./PointCampaignModal";
 
 function axiosMessage(e: unknown): string {
   const err = e as AxiosError<{ message?: string | string[] }>;
@@ -28,20 +29,30 @@ function axiosMessage(e: unknown): string {
 }
 
 function fmtRange(c: PointCampaignSerialized) {
-  const a = new Date(c.startAt);
-  const b = new Date(c.endAt);
-  if (Number.isNaN(a.getTime()) || Number.isNaN(b.getTime())) return "—";
   const opt: Intl.DateTimeFormatOptions = {
     day: "2-digit",
     month: "2-digit",
     year: "numeric",
   };
-  return `${a.toLocaleDateString("vi-VN", opt)} – ${b.toLocaleDateString("vi-VN", opt)}`;
+  const a = new Date(c.startAt).toLocaleDateString("vi-VN", opt);
+  if (!c.endAt) return `Từ ${a}, không giới hạn`;
+  return `${a} – ${new Date(c.endAt).toLocaleDateString("vi-VN", opt)}`;
+}
+
+/** "Mỗi T2, T6 · 14:00–17:00" */
+function fmtSchedule(c: PointCampaignSerialized): string | null {
+  if (c.recurrence === "none") return null;
+  const days =
+    c.recurrence === "daily"
+      ? "Mỗi ngày"
+      : `Mỗi ${c.weekdays.map((d) => WEEKDAY_LABELS[d]).join(", ")}`;
+  const hours = c.dailyStart && c.dailyEnd ? `${c.dailyStart}–${c.dailyEnd}` : "cả ngày";
+  return `${days} · ${hours}`;
 }
 
 export function PointCampaignsTab() {
   const qc = useQueryClient();
-  const { showAlert } = useAppDialog();
+  const { showAlert, confirm } = useAppDialog();
   const [modalOpen, setModalOpen] = useState(false);
   const [edit, setEdit] = useState<PointCampaignSerialized | null>(null);
 
@@ -52,6 +63,15 @@ export function PointCampaignsTab() {
 
   const toggleMut = useMutation({
     mutationFn: togglePointCampaign,
+    onSuccess: async () => {
+      await qc.invalidateQueries({ queryKey: adminKeys.pointCampaigns });
+      await qc.invalidateQueries({ queryKey: adminKeys.pointConfig });
+    },
+    onError: async (e) => showAlert(axiosMessage(e), "Lỗi"),
+  });
+
+  const deleteMut = useMutation({
+    mutationFn: deletePointCampaign,
     onSuccess: async () => {
       await qc.invalidateQueries({ queryKey: adminKeys.pointCampaigns });
       await qc.invalidateQueries({ queryKey: adminKeys.pointConfig });
@@ -72,7 +92,7 @@ export function PointCampaignsTab() {
             Campaign tích điểm
           </h2>
           <p className="mt-1 text-sm text-foreground/55">
-            Khi có campaign trong khung giờ, % tích có thể ghi đè cấu hình gốc.
+            Khi có campaign đang chạy, % tích ghi đè cấu hình gốc. Campaign hằng ngày / hằng tuần tự áp dụng theo lịch.
           </p>
         </div>
         <Button
@@ -141,7 +161,13 @@ export function PointCampaignsTab() {
                           +{Number.parseFloat(c.earnPercent).toFixed(1)}%
                         </Table.Cell>
                         <Table.Cell className="px-5 py-3 text-sm text-foreground/75">
-                          {fmtRange(c)}
+                          {fmtSchedule(c) && (
+                            <span className="mb-1 inline-flex items-center gap-1 rounded-full bg-[#1a3c34]/8 px-2 py-0.5 text-xs font-semibold text-[#1a3c34]">
+                              <Repeat className="size-3" />
+                              {fmtSchedule(c)}
+                            </span>
+                          )}
+                          <span className="block">{fmtRange(c)}</span>
                         </Table.Cell>
                         <Table.Cell className="px-5 py-3">
                           <Switch
@@ -168,6 +194,25 @@ export function PointCampaignsTab() {
                             }}
                           >
                             <Pencil className="size-4" />
+                          </Button>
+                          <Button
+                            isIconOnly
+                            size="sm"
+                            variant="ghost"
+                            aria-label="Xoá"
+                            className="text-red-600"
+                            isDisabled={deleteMut.isPending}
+                            onPress={async () => {
+                              const ok = await confirm({
+                                title: "Xoá campaign?",
+                                description: `Xoá "${c.name}"? Điểm khách đã tích từ campaign này vẫn giữ nguyên.`,
+                                tone: "danger",
+                                confirmLabel: "Xoá",
+                              });
+                              if (ok) deleteMut.mutate(c.id);
+                            }}
+                          >
+                            <Trash2 className="size-4" />
                           </Button>
                         </Table.Cell>
                       </Table.Row>

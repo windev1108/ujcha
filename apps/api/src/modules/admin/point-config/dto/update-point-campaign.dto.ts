@@ -1,8 +1,11 @@
 import { ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import {
+  IsArray,
   IsBoolean,
   IsDateString,
+  IsIn,
+  IsInt,
   IsNumber,
   IsOptional,
   IsString,
@@ -13,6 +16,30 @@ import {
 } from 'class-validator';
 
 export class UpdatePointCampaignDto {
+
+@ApiPropertyOptional({ enum: ['none', 'daily', 'weekly'], default: 'none' })
+  @IsOptional()
+  @IsIn(['none', 'daily', 'weekly'])
+  recurrence?: 'none' | 'daily' | 'weekly';
+
+  @ApiPropertyOptional({ description: 'Thứ trong tuần khi weekly: 1 = Thứ 2 … 7 = Chủ nhật', type: [Number] })
+  @IsOptional()
+  @IsArray()
+  @IsInt({ each: true })
+  @Min(1, { each: true })
+  @Max(7, { each: true })
+  weekdays?: number[];
+
+  @ApiPropertyOptional({ description: 'Giờ bắt đầu trong ngày (giờ VN) "HH:mm"; null = cả ngày' })
+  @IsOptional()
+  @IsString()
+  dailyStart?: string | null;
+
+  @ApiPropertyOptional({ description: 'Giờ kết thúc trong ngày (giờ VN) "HH:mm"' })
+  @IsOptional()
+  @IsString()
+  dailyEnd?: string | null;
+
   @ApiPropertyOptional()
   @IsOptional()
   @IsString()
@@ -33,10 +60,10 @@ export class UpdatePointCampaignDto {
   @IsDateString()
   startAt?: string;
 
-  @ApiPropertyOptional()
+  @ApiPropertyOptional({ description: 'null = bỏ ngày kết thúc (chỉ với chiến dịch lặp lại)' })
   @IsOptional()
   @IsDateString()
-  endAt?: string;
+  endAt?: string | null;
 
   @ApiPropertyOptional()
   @IsOptional()

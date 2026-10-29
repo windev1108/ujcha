@@ -73,6 +73,18 @@ export function CampaignBannerCard({ campaign }: { campaign: ActiveCampaign }) {
   const router = useRouter();
   const countdown = useCountdown(campaign.endAt);
 
+  // Campaign lặp lại: hiện lịch thay cho ngày hết hạn (endAt chỉ là hết đợt hôm nay).
+  const schedule = (() => {
+    if (!campaign.recurrence || campaign.recurrence === "none") return null;
+    const days =
+      campaign.recurrence === "daily"
+        ? t("campaign_every_day")
+        : t("campaign_every_weekdays", {
+            days: (campaign.weekdays ?? []).map((d) => t(`weekday_short_${d}` as "weekday_short_1")).join(", "),
+          });
+    return campaign.dailyStart && campaign.dailyEnd ? `${days} · ${campaign.dailyStart}–${campaign.dailyEnd}` : days;
+  })();
+
   const campaignPct = parseFloat(campaign.earnPercent);
   const basePct = parseFloat(campaign.baseEarnPercent);
   const bonusPct = campaignPct - basePct;
@@ -181,7 +193,7 @@ export function CampaignBannerCard({ campaign }: { campaign: ActiveCampaign }) {
                   <CountdownUnit value={countdown.seconds} label={pluralLabel("second", countdown.seconds)} />
                 </div>
                 <span className="hidden sm:ml-auto sm:block text-[10px] text-white/25 shrink-0">
-                  {t("expiry_label")} {fmtDate(campaign.endAt, locale)}
+                  {schedule ?? `${t("expiry_label")} ${fmtDate(campaign.endAt, locale)}`}
                 </span>
               </div>
             )}

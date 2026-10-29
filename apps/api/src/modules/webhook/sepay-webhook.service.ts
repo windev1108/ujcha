@@ -1,5 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { PaymentStatus, PointSource, Prisma } from '@prisma/client';
+import { PaymentStatus, Prisma } from '@prisma/client';
 import { OrdersGateway } from '../events/orders.gateway';
 import { GroupOrderGateway } from '../group-order/group-order.gateway';
 import { GroupOrderService } from '../group-order/group-order.service';
@@ -160,34 +160,22 @@ export class SepayWebhookService {
       const result = await this.prisma.$transaction(async (tx) => {
         const fresh = await tx.order.findUnique({
           where: { id: matched.id },
-          select: { paymentStatus: true, pointsReserved: true, userId: true },
+          select: { paymentStatus: true },
         });
 
         if (!fresh || fresh.paymentStatus === PaymentStatus.paid) {
           return { skipped: true } as const;
         }
 
-        if (fresh.pointsReserved > 0 && fresh.userId) {
-          await this.pointService.spendReservedPointsTx(
-            tx,
-            fresh.userId,
-            fresh.pointsReserved,
-            {
-              source: PointSource.order,
-              referenceId: matched.userId,
-            },
-          );
-        }
+        // Trước đây gắn giao dịch trừ điểm với mã NGƯỜI DÙNG: từ đơn chuyển khoản thứ 2 của cùng
+        // một khách, bộ chống trừ trùng thấy "đã trừ" nên bỏ qua — điểm được nhả ra mà không bị trừ.
+        await this.pointService.settleOrderReservedPointsTx(tx, matched.id);
 
         await tx.order.update({
           where: { id: matched.id },
           data: {
             paymentStatus: PaymentStatus.paid,
             paidAt: new Date(),
-            ...(fresh.pointsReserved > 0 && {
-              pointsConsumed: fresh.pointsReserved,
-              pointsReserved: 0,
-            }),
           },
         });
 

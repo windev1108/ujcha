@@ -7,7 +7,13 @@ export interface ActiveCampaign {
   baseEarnPercent: string
   pointRate: number
   startAt: string
+  /** Với campaign lặp lại: lúc kết thúc đợt đang chạy (hết hôm nay / hết khung giờ). */
   endAt: string
+  recurrence?: 'none' | 'daily' | 'weekly'
+  /** 1 = Thứ 2 … 7 = Chủ nhật */
+  weekdays?: number[]
+  dailyStart?: string | null
+  dailyEnd?: string | null
 }
 
 export interface PointConfigPublic {

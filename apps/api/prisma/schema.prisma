@@ -126,14 +126,23 @@ model PointConfig {
 
 /// Chiến dịch tích điểm; khi đang trong khung giờ + bật → override `earnPercent` so với config.
 model PointCampaign {
-  id          String   @id @default(uuid()) @db.Uuid
+  id          String    @id @default(uuid()) @db.Uuid
   name        String
-  earnPercent Decimal  @db.Decimal(5, 2)
+  earnPercent Decimal   @db.Decimal(5, 2)
+  /// Bắt đầu có hiệu lực. Với chiến dịch lặp lại: ngày bắt đầu áp dụng lịch.
   startAt     DateTime
-  endAt       DateTime
-  isActive    Boolean  @default(true)
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
+  /// Kết thúc. Chiến dịch lặp lại có thể để trống = chạy vô thời hạn.
+  endAt       DateTime?
+  /// none = chạy liên tục startAt→endAt; daily = mỗi ngày; weekly = các thứ trong `weekdays`
+  recurrence  String    @default("none")
+  /// Thứ trong tuần (ISO: 1 = Thứ 2 … 7 = Chủ nhật), chỉ dùng khi weekly
+  weekdays    Int[]     @default([])
+  /// Khung giờ trong ngày theo giờ Việt Nam "HH:mm"; để trống = cả ngày
+  dailyStart  String?
+  dailyEnd    String?
+  isActive    Boolean   @default(true)
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
 
   @@index([startAt, endAt])
   @@index([isActive])

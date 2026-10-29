@@ -1,5 +1,6 @@
 import {
   Body,
+  Delete,
   Controller,
   Get,
   Param,
@@ -58,6 +59,12 @@ export class AdminPointConfigController {
   @ApiOperation({ summary: 'Tạo campaign' })
   createCampaign(@Body() dto: CreatePointCampaignDto) {
     return this.adminPointConfigService.createCampaign(dto);
+  }
+
+  @Delete('campaigns/:campaignId')
+  @ApiOperation({ summary: 'Xoá campaign' })
+  deleteCampaign(@Param('campaignId', ParseUUIDPipe) campaignId: string) {
+    return this.adminPointConfigService.deleteCampaign(campaignId);
   }
 
   @Patch('campaigns/:campaignId/toggle')

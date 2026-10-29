@@ -90,40 +90,36 @@ export class OrderPointApplyService {
       });
     }
 
-    const user = await this.prisma.user.findUnique({
-      where: { id: userId },
-      select: { pointBalance: true },
-    });
-    if (!user) {
-      throw new NotFoundException({
-        message: 'Không tìm thấy user.',
-        code: 'USER_NOT_FOUND',
-      });
-    }
-    if (user.pointBalance < computed.pointsToSpend) {
-      throw new BadRequestException({
-        message: 'Không đủ điểm.',
-        code: 'POINT_INSUFFICIENT',
-      });
-    }
-
     const pointDiscountAmount = new Prisma.Decimal(
       computed.actualDiscountMoney,
     );
     const finalAmount = new Prisma.Decimal(computed.finalAmount);
 
-    return this.prisma.order.update({
-      where: { id: orderId },
-      data: {
-        pointDiscountAmount,
-        pointsReserved: computed.pointsToSpend,
-        finalAmount,
-      },
-      include: {
-        items: { orderBy: { id: 'asc' } },
-        address: true,
-        table: true,
-      },
+    // Trước đây chỉ ghi pointsReserved mà không khoá điểm: cùng số điểm áp được cho nhiều đơn,
+    // và lúc chốt đơn sẽ nhả nhầm khoá của đơn khác. Giờ nhả phần đã giữ trước đó rồi khoá lại
+    // đúng số mới — lockPointsTx tự báo lỗi nếu không đủ điểm khả dụng.
+    return this.prisma.$transaction(async (tx) => {
+      const current = await tx.order.findUnique({
+        where: { id: orderId },
+        select: { pointsReserved: true },
+      });
+      if (current && current.pointsReserved > 0) {
+        await this.pointService.unlockPointsTx(tx, userId, current.pointsReserved);
+      }
+      await this.pointService.lockPointsTx(tx, userId, computed.pointsToSpend);
+      return tx.order.update({
+        where: { id: orderId },
+        data: {
+          pointDiscountAmount,
+          pointsReserved: computed.pointsToSpend,
+          finalAmount,
+        },
+        include: {
+          items: { orderBy: { id: 'asc' } },
+          address: true,
+          table: true,
+        },
+      });
     });
   }
 
@@ -172,7 +168,8 @@ export class OrderPointApplyService {
           },
         });
         if (computed.pointsToSpend > 0 && userId) {
-          await this.pointService.spendReservedPointsTx(
+          // Đơn đã thanh toán ngay: trừ thẳng, không nhả khoá của đơn khác.
+          await this.pointService.spendPointsTx(
             tx,
             userId,
             computed.pointsToSpend,
@@ -184,13 +181,16 @@ export class OrderPointApplyService {
         }
       });
     } else {
-      await this.prisma.order.update({
-        where: { id: orderId },
-        data: {
-          pointDiscountAmount,
-          finalAmount,
-          pointsReserved: computed.pointsToSpend,
-        },
+      await this.prisma.$transaction(async (tx) => {
+        await this.pointService.lockPointsTx(tx, userId, computed.pointsToSpend);
+        await tx.order.update({
+          where: { id: orderId },
+          data: {
+            pointDiscountAmount,
+            finalAmount,
+            pointsReserved: computed.pointsToSpend,
+          },
+        });
       });
     }
   }

@@ -521,8 +521,12 @@ export class AdminOrderService {
 
     const updated = await this.prisma.$transaction(
       async (tx) => {
-        // Nhánh này KHÔNG đụng đến point balance/locked — chỉ order.update
-        // và unlock nếu đơn bị hủy (restorePointsForOrder tự lo phần đó)
+        // Hoàn thành mà không kèm "đã thanh toán" (vd. đơn tiền mặt giao xong): điểm khách giữ
+        // cho đơn vẫn phải bị trừ — trước đây nhánh này bỏ qua nên khách còn nguyên điểm mà
+        // vẫn được tích điểm. Hủy đơn thì restorePointsForOrder lo phần nhả/hoàn điểm.
+        if (dto.status === OrderStatus.completed) {
+          await this.pointService.settleOrderReservedPointsTx(tx, orderId);
+        }
         const result = await tx.order.update({
           where: { id: orderId },
           data: dataUpdate,

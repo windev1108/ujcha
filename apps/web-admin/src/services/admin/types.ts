@@ -616,12 +616,21 @@ export type PointConfigSerialized = {
   updatedAt: string;
 };
 
+export type PointCampaignRecurrence = "none" | "daily" | "weekly";
+
 export type PointCampaignSerialized = {
   id: string;
   name: string;
   earnPercent: string;
   startAt: string;
-  endAt: string;
+  /** null = chiến dịch lặp lại chạy vô thời hạn */
+  endAt: string | null;
+  recurrence: PointCampaignRecurrence;
+  /** 1 = Thứ 2 … 7 = Chủ nhật */
+  weekdays: number[];
+  /** Khung giờ trong ngày (giờ VN) "HH:mm"; null = cả ngày */
+  dailyStart: string | null;
+  dailyEnd: string | null;
   isActive: boolean;
   createdAt: string;
   updatedAt: string;
@@ -681,7 +690,11 @@ export type CreatePointCampaignBody = {
   name: string;
   earnPercent: number;
   startAt: string;
-  endAt: string;
+  endAt: string | null;
+  recurrence: PointCampaignRecurrence;
+  weekdays: number[];
+  dailyStart: string | null;
+  dailyEnd: string | null;
   isActive?: boolean;
 };
 

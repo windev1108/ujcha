@@ -1,6 +1,7 @@
 import { Controller, Get } from '@nestjs/common';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import { PrismaService } from '../prisma/prisma.service';
+import { currentOccurrenceEnd, findLiveCampaign } from './point-campaign.schedule';
 
 @ApiTags('promotions')
 @Controller('promotions')
@@ -15,11 +16,7 @@ export class PromotionsController {
     const [config, campaign] = await Promise.all([
       this.prisma.pointConfig.findFirst({ where: { isActive: true } }),
 
-      this.prisma.pointCampaign.findFirst({
-        where: { isActive: true, startAt: { lte: now }, endAt: { gte: now } },
-        orderBy: [{ earnPercent: 'desc' }, { createdAt: 'desc' }],
-        select: { id: true, name: true, earnPercent: true, startAt: true, endAt: true },
-      }),
+      findLiveCampaign(this.prisma, now),
     ]);
 
     return {
@@ -31,7 +28,12 @@ export class PromotionsController {
             baseEarnPercent: config ? config.earnPercent.toString() : '0',
             pointRate: config ? config.pointRate : 100,
             startAt: campaign.startAt.toISOString(),
-            endAt: campaign.endAt.toISOString(),
+            // Campaign lặp lại: hết đợt hôm nay (để đếm ngược đúng), không phải ngày kết thúc chung.
+            endAt: currentOccurrenceEnd(campaign, now)?.toISOString() ?? null,
+            recurrence: campaign.recurrence,
+            weekdays: campaign.weekdays,
+            dailyStart: campaign.dailyStart,
+            dailyEnd: campaign.dailyEnd,
           }
         : null,
 

@@ -5,6 +5,12 @@ import {
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
+import {
+  CAMPAIGN_RECURRENCES,
+  HHMM,
+  findLiveCampaign,
+  type CampaignRecurrence,
+} from '../../point/point-campaign.schedule';
 import { CreatePointCampaignDto } from './dto/create-point-campaign.dto';
 import { UpdatePointCampaignDto } from './dto/update-point-campaign.dto';
 import { UpdatePointConfigDto } from './dto/update-point-config.dto';
@@ -30,16 +36,7 @@ export class AdminPointConfigService {
       });
     }
 
-    const activeCampaigns = await this.prisma.pointCampaign.findMany({
-      where: {
-        isActive: true,
-        startAt: { lte: now },
-        endAt: { gte: now },
-      },
-      orderBy: [{ earnPercent: 'desc' }, { createdAt: 'desc' }],
-    });
-
-    const activeCampaign = activeCampaigns[0] ?? null;
+    const activeCampaign = await findLiveCampaign(this.prisma, now);
     const effectiveEarnPercent = activeCampaign
       ? activeCampaign.earnPercent
       : config.earnPercent;
@@ -136,16 +133,20 @@ export class AdminPointConfigService {
   }
 
   async createCampaign(dto: CreatePointCampaignDto) {
-    const startAt = new Date(dto.startAt);
-    const endAt = new Date(dto.endAt);
-    this.assertCampaignWindow(startAt, endAt);
+    const schedule = this.normalizeSchedule({
+      startAt: new Date(dto.startAt),
+      endAt: dto.endAt ? new Date(dto.endAt) : null,
+      recurrence: dto.recurrence ?? 'none',
+      weekdays: dto.weekdays ?? [],
+      dailyStart: dto.dailyStart ?? null,
+      dailyEnd: dto.dailyEnd ?? null,
+    });
 
     const created = await this.prisma.pointCampaign.create({
       data: {
         name: dto.name,
         earnPercent: dec(dto.earnPercent),
-        startAt,
-        endAt,
+        ...schedule,
         isActive: dto.isActive ?? true,
       },
     });
@@ -163,19 +164,19 @@ export class AdminPointConfigService {
       });
     }
 
-    const startAt =
-      dto.startAt !== undefined ? new Date(dto.startAt) : existing.startAt;
-    const endAt =
-      dto.endAt !== undefined ? new Date(dto.endAt) : existing.endAt;
-    if (dto.startAt !== undefined || dto.endAt !== undefined) {
-      this.assertCampaignWindow(startAt, endAt);
-    }
+    // Gộp lịch mới với lịch cũ rồi kiểm tra cả bộ — tránh lưu lịch nửa vời (vd. weekly không có thứ nào).
+    const schedule = this.normalizeSchedule({
+      startAt: dto.startAt !== undefined ? new Date(dto.startAt) : existing.startAt,
+      endAt: dto.endAt !== undefined ? (dto.endAt ? new Date(dto.endAt) : null) : existing.endAt,
+      recurrence: dto.recurrence ?? existing.recurrence,
+      weekdays: dto.weekdays ?? existing.weekdays,
+      dailyStart: dto.dailyStart !== undefined ? dto.dailyStart : existing.dailyStart,
+      dailyEnd: dto.dailyEnd !== undefined ? dto.dailyEnd : existing.dailyEnd,
+    });
 
-    const data: Prisma.PointCampaignUpdateInput = {};
+    const data: Prisma.PointCampaignUpdateInput = { ...schedule };
     if (dto.name !== undefined) data.name = dto.name;
     if (dto.earnPercent !== undefined) data.earnPercent = dec(dto.earnPercent);
-    if (dto.startAt !== undefined) data.startAt = startAt;
-    if (dto.endAt !== undefined) data.endAt = endAt;
     if (dto.isActive !== undefined) data.isActive = dto.isActive;
 
     const updated = await this.prisma.pointCampaign.update({
@@ -203,13 +204,64 @@ export class AdminPointConfigService {
     return this.serializeCampaign(updated);
   }
 
-  private assertCampaignWindow(startAt: Date, endAt: Date) {
-    if (startAt >= endAt) {
-      throw new BadRequestException({
-        message: 'endAt phải sau startAt.',
-        code: 'POINT_CAMPAIGN_INVALID_WINDOW',
+  /** Xoá hẳn campaign — không bảng nào tham chiếu tới campaign nên không ảnh hưởng điểm đã cộng. */
+  async deleteCampaign(id: string) {
+    const res = await this.prisma.pointCampaign.deleteMany({ where: { id } });
+    if (res.count === 0) {
+      throw new NotFoundException({
+        message: 'Không tìm thấy campaign.',
+        code: 'POINT_CAMPAIGN_NOT_FOUND',
       });
     }
+    return { ok: true };
+  }
+
+  private normalizeSchedule(input: {
+    startAt: Date;
+    endAt: Date | null;
+    recurrence: string;
+    weekdays: number[];
+    dailyStart: string | null;
+    dailyEnd: string | null;
+  }) {
+    const fail = (code: string, message: string): never => {
+      throw new BadRequestException({ code, message });
+    };
+    const recurrence = input.recurrence as CampaignRecurrence;
+    if (!CAMPAIGN_RECURRENCES.includes(recurrence)) {
+      fail('POINT_CAMPAIGN_INVALID_RECURRENCE', 'Kiểu lặp lại không hợp lệ.');
+    }
+    if (Number.isNaN(input.startAt.getTime())) {
+      fail('POINT_CAMPAIGN_INVALID_WINDOW', 'Thời gian bắt đầu không hợp lệ.');
+    }
+    if (recurrence === 'none' && !input.endAt) {
+      fail('POINT_CAMPAIGN_END_REQUIRED', 'Chiến dịch một lần cần thời gian kết thúc.');
+    }
+    if (input.endAt && input.startAt >= input.endAt) {
+      fail('POINT_CAMPAIGN_INVALID_WINDOW', 'endAt phải sau startAt.');
+    }
+    const weekdays = [...new Set(input.weekdays)].sort((x, y) => x - y);
+    if (recurrence === 'weekly' && (weekdays.length === 0 || weekdays.some((d) => d < 1 || d > 7))) {
+      fail('POINT_CAMPAIGN_WEEKDAYS_REQUIRED', 'Chọn ít nhất một thứ trong tuần.');
+    }
+    const start = input.dailyStart?.trim() || null;
+    const end = input.dailyEnd?.trim() || null;
+    if (recurrence !== 'none' && (start || end)) {
+      if (!start || !end || !HHMM.test(start) || !HHMM.test(end)) {
+        fail('POINT_CAMPAIGN_INVALID_HOURS', 'Khung giờ phải có đủ giờ bắt đầu và kết thúc (HH:mm).');
+      }
+      if (start! >= end!) {
+        fail('POINT_CAMPAIGN_INVALID_HOURS', 'Giờ kết thúc phải sau giờ bắt đầu trong cùng ngày.');
+      }
+    }
+    return {
+      startAt: input.startAt,
+      endAt: input.endAt,
+      recurrence,
+      weekdays: recurrence === 'weekly' ? weekdays : [],
+      dailyStart: recurrence === 'none' ? null : start,
+      dailyEnd: recurrence === 'none' ? null : end,
+    };
   }
 
   private serializeConfig(row: {
@@ -245,7 +297,11 @@ export class AdminPointConfigService {
     name: string;
     earnPercent: Prisma.Decimal;
     startAt: Date;
-    endAt: Date;
+    endAt: Date | null;
+    recurrence: string;
+    weekdays: number[];
+    dailyStart: string | null;
+    dailyEnd: string | null;
     isActive: boolean;
     createdAt: Date;
     updatedAt: Date;
@@ -255,7 +311,11 @@ export class AdminPointConfigService {
       name: row.name,
       earnPercent: row.earnPercent.toString(),
       startAt: row.startAt.toISOString(),
-      endAt: row.endAt.toISOString(),
+      endAt: row.endAt?.toISOString() ?? null,
+      recurrence: row.recurrence,
+      weekdays: row.weekdays,
+      dailyStart: row.dailyStart,
+      dailyEnd: row.dailyEnd,
       isActive: row.isActive,
       createdAt: row.createdAt.toISOString(),
       updatedAt: row.updatedAt.toISOString(),

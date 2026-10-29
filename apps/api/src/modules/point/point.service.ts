@@ -201,6 +201,31 @@ export class PointService {
     });
   }
 
+  /**
+   * Trừ thật số điểm đơn đang giữ (`pointsReserved`) khi đơn được thanh toán / hoàn thành,
+   * rồi nhả khoá tương ứng. Nhận đơn nguyên tử trên Order (pointsReserved → 0) trước khi trừ,
+   * nên nhiều luồng chạy cùng lúc (shipper giao xong, webhook, admin) chỉ trừ đúng một lần.
+   * Trả về số điểm đã trừ (0 nếu đơn không giữ điểm hoặc luồng khác đã chốt).
+   */
+  async settleOrderReservedPointsTx(tx: Prisma.TransactionClient, orderId: string): Promise<number> {
+    const order = await tx.order.findUnique({
+      where: { id: orderId },
+      select: { userId: true, pointsReserved: true },
+    });
+    if (!order?.userId || order.pointsReserved < 1) return 0;
+    const reserved = order.pointsReserved;
+    const claimed = await tx.order.updateMany({
+      where: { id: orderId, pointsReserved: reserved },
+      data: { pointsReserved: 0, pointsConsumed: reserved },
+    });
+    if (claimed.count === 0) return 0;
+    await this.spendReservedPointsTx(tx, order.userId, reserved, {
+      source: PointSource.order,
+      referenceId: orderId,
+    });
+    return reserved;
+  }
+
   async spendReservedPointsTx(
     tx: Prisma.TransactionClient,
     userId: string,

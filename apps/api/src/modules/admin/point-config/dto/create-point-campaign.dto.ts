@@ -1,8 +1,11 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import {
+  IsArray,
   IsBoolean,
   IsDateString,
+  IsIn,
+  IsInt,
   IsNumber,
   IsOptional,
   IsString,
@@ -30,9 +33,33 @@ export class CreatePointCampaignDto {
   @IsDateString()
   startAt!: string;
 
-  @ApiProperty()
+  @ApiPropertyOptional({ enum: ['none', 'daily', 'weekly'], default: 'none' })
+  @IsOptional()
+  @IsIn(['none', 'daily', 'weekly'])
+  recurrence?: 'none' | 'daily' | 'weekly';
+
+  @ApiPropertyOptional({ description: 'Thứ trong tuần khi weekly: 1 = Thứ 2 … 7 = Chủ nhật', type: [Number] })
+  @IsOptional()
+  @IsArray()
+  @IsInt({ each: true })
+  @Min(1, { each: true })
+  @Max(7, { each: true })
+  weekdays?: number[];
+
+  @ApiPropertyOptional({ description: 'Giờ bắt đầu trong ngày (giờ VN) "HH:mm"; null = cả ngày' })
+  @IsOptional()
+  @IsString()
+  dailyStart?: string | null;
+
+  @ApiPropertyOptional({ description: 'Giờ kết thúc trong ngày (giờ VN) "HH:mm"' })
+  @IsOptional()
+  @IsString()
+  dailyEnd?: string | null;
+
+  @ApiPropertyOptional({ description: 'Bắt buộc với chiến dịch một lần; lặp lại thì để trống = vô thời hạn' })
+  @IsOptional()
   @IsDateString()
-  endAt!: string;
+  endAt?: string | null;
 
   @ApiPropertyOptional({ default: true })
   @IsOptional()

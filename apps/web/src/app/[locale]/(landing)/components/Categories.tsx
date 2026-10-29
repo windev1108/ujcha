@@ -9,6 +9,9 @@ import { useCategoriesQuery } from "@/services/category/hooks";
 import { ROUTES } from "@/lib/routes";
 import { useTranslations } from "next-intl";
 
+/** Trang chủ chỉ hiện vài danh mục đầu — đủ 2 hàng ở màn rộng; xem đủ ở trang thực đơn. */
+const HOME_LIMIT = 10;
+
 // Rich dark palettes — cycles per category index
 const PALETTES: readonly { bg: string; accent: string }[] = [
   { bg: "linear-gradient(135deg,#1a3c34 0%,#2d6b5a 100%)", accent: "#5a8f7a" },
@@ -58,7 +61,7 @@ export function Categories() {
             ? Array.from({ length: 5 }).map((_, i) => (
               <CategorySkeleton key={i} />
             ))
-            : categories!.map((cat, index) => {
+            : categories!.slice(0, HOME_LIMIT).map((cat, index) => {
               const palette = PALETTES[index % PALETTES.length];
               const hasThumbnail = !!cat.thumbnail;
               return (
@@ -72,7 +75,7 @@ export function Categories() {
                 >
                   <Link
                     href={`${ROUTES.PRODUCTS}?category=${cat.slug}`}
-                    className="group relative flex h-36 flex-col justify-between overflow-hidden rounded-2xl p-4 transition-all duration-300 hover:scale-[1.025] hover:shadow-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kun-primary sm:h-40"
+                    className="group relative flex h-28 flex-col justify-between overflow-hidden rounded-2xl p-4 transition-all duration-300 hover:scale-[1.025] hover:shadow-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kun-primary sm:h-32"
                     style={hasThumbnail ? undefined : { background: palette.bg }}
                   >
                     {hasThumbnail && (

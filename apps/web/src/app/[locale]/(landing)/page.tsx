@@ -3,6 +3,7 @@ import { getTranslations } from "next-intl/server";
 import { Categories } from "@/app/[locale]/(landing)/components/Categories";
 import HeroSection from "@/app/[locale]/(landing)/components/Hero";
 import { ProductGallery } from "@/app/[locale]/(landing)/components/ProductGallery";
+import { PerksHub } from "@/app/[locale]/(landing)/components/PerksHub";
 import { PromoBanner } from "@/app/[locale]/(landing)/components/PromoBanner";
 import { ReviewShowcaseSection } from "@/app/[locale]/(landing)/components/ReviewShowcaseSection";
 
@@ -104,6 +105,7 @@ export default function HomePage() {
       />
       <div className="flex flex-col">
         <HeroSection />
+        <PerksHub />
         <Categories />
         <ProductGallery />
         <ReviewShowcaseSection />

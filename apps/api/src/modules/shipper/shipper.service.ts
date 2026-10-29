@@ -13,6 +13,7 @@ import {
 import { PrismaService } from '../prisma/prisma.service';
 import { OrdersGateway } from '../events/orders.gateway';
 import { PointOrderRewardService } from '../point/point-order-reward.service';
+import { PointService } from '../point/point.service';
 import { NotificationService } from '../notification/notification.service';
 import { withGuestAddressFallback } from '../../helper/utils';
 
@@ -24,6 +25,7 @@ export class ShipperService {
     private readonly prisma: PrismaService,
     private readonly ordersGateway: OrdersGateway,
     private readonly pointOrderReward: PointOrderRewardService,
+    private readonly pointService: PointService,
     private readonly notificationService: NotificationService,
   ) { }
 
@@ -286,17 +288,25 @@ export class ShipperService {
       });
     }
 
-    const updated = await this.prisma.order.update({
-      where: { id: orderId },
-      data: {
-        status: OrderStatus.completed,
-        completedAt: new Date(),
-        ...(order.paymentType === PaymentType.cash && {
-          paymentStatus: PaymentStatus.paid,
-        }),
+    // Đơn hoàn thành = khách đã nhận hàng và trả tiền → điểm khách giữ cho đơn phải được trừ thật.
+    // Thiếu bước này thì điểm bị kẹt ở trạng thái "đang giữ", số dư không giảm mà đơn vẫn được tích điểm.
+    const updated = await this.prisma.$transaction(
+      async (tx) => {
+        await this.pointService.settleOrderReservedPointsTx(tx, orderId);
+        return tx.order.update({
+          where: { id: orderId },
+          data: {
+            status: OrderStatus.completed,
+            completedAt: new Date(),
+            ...(order.paymentType === PaymentType.cash && {
+              paymentStatus: PaymentStatus.paid,
+            }),
+          },
+          select: { userId: true, paymentCode: true },
+        });
       },
-      select: { userId: true, paymentCode: true },
-    });
+      { timeout: 15000, maxWait: 10000 },
+    );
 
     this.ordersGateway.emitOrderStatusUpdated({
       orderId,

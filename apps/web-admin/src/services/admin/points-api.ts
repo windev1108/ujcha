@@ -64,6 +64,10 @@ export async function updatePointCampaign(
   return data;
 }
 
+export async function deletePointCampaign(id: string): Promise<void> {
+  await api.delete(`/admin/point-config/campaigns/${id}`);
+}
+
 export async function togglePointCampaign(id: string): Promise<PointCampaignSerialized> {
   const { data } = await api.patch<PointCampaignSerialized>(
     `/admin/point-config/campaigns/${id}/toggle`,
