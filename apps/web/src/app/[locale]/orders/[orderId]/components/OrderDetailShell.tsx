@@ -316,6 +316,26 @@ function Skeleton() {
 
 // ── main component ────────────────────────────────────────────────────────────
 
+/**
+ * Chia `total` theo tỷ lệ `weights` (phần dư lớn nhất) — tổng các phần luôn đúng bằng `total`.
+ * Dùng để rải phần giảm giá nhóm của một người xuống từng món của họ.
+ */
+function allocateByWeight(total: number, weights: number[]): number[] {
+  const sum = weights.reduce((a, w) => a + w, 0);
+  if (total <= 0 || sum <= 0) return weights.map(() => 0);
+  const shares = weights.map((w) => Math.floor((total * w) / sum));
+  let rest = total - shares.reduce((a, x) => a + x, 0);
+  const order = weights
+    .map((w, i) => ({ i, frac: (total * w) % sum }))
+    .filter((x) => weights[x.i] > 0)
+    .sort((a, b) => b.frac - a.frac || a.i - b.i);
+  for (let k = 0; rest > 0 && order.length > 0; k = (k + 1) % order.length) {
+    shares[order[k].i] += 1;
+    rest -= 1;
+  }
+  return shares;
+}
+
 export function OrderDetailShell({ paymentCode }: { paymentCode: string }) {
   const router = useRouter();
   const queryClient = useQueryClient();
@@ -1459,7 +1479,21 @@ export function OrderDetailShell({ paymentCode }: { paymentCode: string }) {
             transition={{ ...revealTransition, delay: 0.14 }}
             className="rounded-3xl border border-black/6 bg-white p-5 shadow-[0_4px_20px_-8px_rgba(0,0,0,0.1)] sm:p-6"
           >
-            {isGroupOrder && groupOrder ? (() => {
+            {isGroupOrder && groupToken && !groupOrder ? (
+              // Chờ bảng giá đơn nhóm: tránh hiện giá gốc rồi mới đổi sang giá đã giảm.
+              <div className="space-y-4" aria-busy="true">
+                <div className="h-3 w-24 animate-pulse rounded-full bg-black/6" />
+                {Array.from({ length: 3 }).map((_, i) => (
+                  <div key={i} className="flex gap-3">
+                    <div className="size-14 shrink-0 animate-pulse rounded-xl bg-black/6 sm:size-16" />
+                    <div className="flex-1 space-y-2 pt-1">
+                      <div className="h-4 w-2/3 animate-pulse rounded-full bg-black/6" />
+                      <div className="h-3 w-1/3 animate-pulse rounded-full bg-black/5" />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : isGroupOrder && groupOrder ? (() => {
               const participantsWithItems = groupOrder.participants.filter((p) => p.items.length > 0);
               const totalItemCount = participantsWithItems.reduce((sum, p) => sum + p.items.length, 0);
               return (
@@ -1491,12 +1525,21 @@ export function OrderDetailShell({ paymentCode }: { paymentCode: string }) {
                             </div>
                             {(() => {
                               const pointShare = getPointShare(participant);
-                              const displaySubtotal = Math.max(0, participant.subtotal - pointShare);
+                              const saved = (participant.hostRewardShare ?? 0) + participant.groupDiscountShare + pointShare;
+                              const displaySubtotal = Math.max(0, participant.subtotal - saved);
                               return (
                                 <>
                                   <p className="text-xs text-foreground/50">
                                     {participant.items.length} {t("dish")} ·{" "}
+                                    {saved > 0 && (
+                                      <span className="mr-1 tabular-nums text-foreground/40 line-through">{fmtVnd(participant.subtotal)}</span>
+                                    )}
                                     <span className="text-sm font-bold tabular-nums text-[#1a3c34]">{fmtVnd(displaySubtotal)}</span>
+                                    {saved - pointShare > 0 && (
+                                      <span className="ml-1.5 inline-flex items-center rounded-full bg-emerald-50 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700 ring-1 ring-emerald-200">
+                                        -{fmtVnd(saved - pointShare)}
+                                      </span>
+                                    )}
                                   </p>
                                   {pointShare > 0 && (
                                     <p className="mt-0.5 text-[11px] font-semibold text-emerald-600">
@@ -1510,7 +1553,21 @@ export function OrderDetailShell({ paymentCode }: { paymentCode: string }) {
                         </div>
 
                         <ul className="space-y-3">
-                          {participant.items.map((item, iIdx) => {
+                          {(() => {
+                            const rewardItemId = participant.isHost ? (groupOrder.pricing.hostReward?.itemId ?? null) : null;
+                            const rewardAmount = rewardItemId ? (participant.hostRewardShare ?? groupOrder.pricing.hostRewardDiscount ?? 0) : 0;
+                            const lines = participant.items.map((it) => {
+                              const tops = it.toppings?.reduce((sum, top) => sum + top.price, 0) ?? 0;
+                              const full = (it.unitPrice + tops) * it.quantity;
+                              const reward = it.id === rewardItemId ? Math.min(rewardAmount, full) : 0;
+                              return { full, reward };
+                            });
+                            const discounts = allocateByWeight(
+                              participant.groupDiscountShare,
+                              lines.map((l) => l.full - l.reward),
+                            );
+                            return participant.items.map((item, iIdx) => ({ item, iIdx, ...lines[iIdx], discount: discounts[iIdx] }));
+                          })().map(({ item, iIdx, reward, discount }) => {
                             const imageUrl = item.product.imageUrls[0] ?? null;
                             const productName = getDisplayName(item.product, locale);
                             const itemOptionGroups = normalizeOptionGroups(item.product?.optionGroups);
@@ -1559,10 +1616,34 @@ export function OrderDetailShell({ paymentCode }: { paymentCode: string }) {
                                 <div className="min-w-0 flex-1">
                                   <div className="flex items-start justify-between gap-2">
                                     <p className="font-semibold leading-snug text-foreground">{productName}</p>
-                                    <p className="shrink-0 text-sm font-bold tabular-nums text-kun-primary">
-                                      {fmtVnd(lineTotal)}
-                                    </p>
+                                    {reward + discount > 0 ? (
+                                      <p className="flex shrink-0 flex-col items-end leading-tight">
+                                        <span className="text-[11px] tabular-nums text-foreground/40 line-through">{fmtVnd(lineTotal)}</span>
+                                        <span className="text-sm font-bold tabular-nums text-emerald-700">{fmtVnd(lineTotal - reward - discount)}</span>
+                                      </p>
+                                    ) : (
+                                      <p className="shrink-0 text-sm font-bold tabular-nums text-kun-primary">
+                                        {fmtVnd(lineTotal)}
+                                      </p>
+                                    )}
                                   </div>
+                                  {(reward > 0 || discount > 0) && (
+                                    <div className="mt-1 flex flex-wrap gap-1.5">
+                                      {reward > 0 && (
+                                        <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-700 ring-1 ring-emerald-200">
+                                          <Gift className="size-3" />
+                                          {item.quantity > 1
+                                            ? t("group_reward_item_badge_one", { amount: fmtVnd(reward) })
+                                            : t("group_reward_item_badge", { amount: fmtVnd(reward) })}
+                                        </span>
+                                      )}
+                                      {discount > 0 && (
+                                        <span className="inline-flex items-center rounded-full bg-[#1a3c34]/8 px-2 py-0.5 text-[11px] font-semibold text-[#1a3c34]">
+                                          {t("order_item_group_discount", { amount: fmtVnd(discount) })}
+                                        </span>
+                                      )}
+                                    </div>
+                                  )}
                                   <OrderItemBadges optionDetails={optionDetails} extras={extras} note={item.note} locale={locale} />
                                 </div>
                               </motion.li>

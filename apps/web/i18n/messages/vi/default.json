@@ -1398,6 +1398,7 @@
   "gl_final_desc_reward": "Gom bạn bè, nhận ưu đãi nhóm, và ly của bạn được tính 0đ khi nhóm đủ điều kiện.",
   "group_reward_item_badge": "Ly thưởng chủ nhóm · -{amount}",
   "group_reward_item_badge_one": "1 ly được tặng · -{amount}",
+  "order_item_group_discount": "Ưu đãi nhóm -{amount}",
   "group_host_reward_applied_host": "Ly của bạn được tính 0đ (-{amount})",
   "group_host_reward_applied_member": "Chủ nhóm được tặng 1 ly 0đ trong đơn này",
   "group_host_reward_limit_reached": "Bạn đã nhận đủ số ly thưởng trong 30 ngày qua",

@@ -1399,6 +1399,7 @@
   "gl_final_desc_reward": "Gather friends, get the group discount, and your drink is free once the group qualifies.",
   "group_reward_item_badge": "Host free drink · -{amount}",
   "group_reward_item_badge_one": "1 cup free · -{amount}",
+  "order_item_group_discount": "Group discount -{amount}",
   "group_host_reward_applied_host": "Your drink is free (-{amount})",
   "group_host_reward_applied_member": "The host gets one free drink in this order",
   "group_host_reward_limit_reached": "You've reached the free-drink limit for the last 30 days",
