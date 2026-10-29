@@ -36,9 +36,3 @@ export function vietQrImageUrl(bank: string, acc: string, amount: number, des: s
   const params = new URLSearchParams({ amount: String(Math.round(amount)), addInfo: des });
   return `https://img.vietqr.io/image/${encodeURIComponent(bankId)}-${encodeURIComponent(acc)}-qr_only.png?${params.toString()}`;
 }
-
-/** Ảnh QR trơn (không logo, không chữ) — để đọc ra ma trận và vẽ lại trong Google Sheets. */
-export function qrOnlyPngUrl(bank: string, acc: string, amount: number, des: string): string {
-  const params = new URLSearchParams({ bank, acc, template: 'qronly', amount: String(Math.round(amount)), des });
-  return `https://qr.sepay.vn/img?${params.toString()}`;
-}

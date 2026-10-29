@@ -148,6 +148,53 @@ function StatusBadge({ status }: { status: GroupOrderState["status"] }) {
 type ToppingDraft = { toppingId: string; name: string; price: number; nameTranslation?: Record<string, string> };
 type DraftValue = { quantity: number; selectedOptions: Record<string, string>; toppings: ToppingDraft[]; note?: string };
 type DraftItem = DraftValue & { productId: string };
+type DraftLine = DraftItem & { key: string };
+
+// Cùng món nhưng khác size/topping/ghi chú là các dòng riêng; trùng hết thì gộp số lượng.
+const lineSignature = (l: DraftItem) =>
+  JSON.stringify([
+    l.productId,
+    Object.entries(l.selectedOptions ?? {}).sort(([a], [b]) => a.localeCompare(b)),
+    (l.toppings ?? []).map((t) => t.toppingId).sort(),
+    (l.note ?? "").trim(),
+  ]);
+
+function mergeLines<T extends DraftItem>(lines: T[]): T[] {
+  const bySig = new Map<string, T>();
+  for (const l of lines) {
+    const sig = lineSignature(l);
+    const hit = bySig.get(sig);
+    bySig.set(sig, hit ? { ...hit, quantity: hit.quantity + l.quantity } : l);
+  }
+  return Array.from(bySig.values());
+}
+
+const toDraftLine = (item: GroupOrderItem): DraftLine => ({
+  key: item.id,
+  productId: item.productId,
+  quantity: item.quantity,
+  selectedOptions: item.selectedOptions ?? {},
+  toppings: item.toppings ?? [],
+  note: item.note ?? undefined,
+});
+
+const stripKey = ({ productId, quantity, selectedOptions, toppings, note }: DraftLine): DraftItem => ({
+  productId,
+  quantity,
+  selectedOptions,
+  toppings,
+  note,
+});
+
+function lineSummary(product: ApiProduct, line: DraftValue, locale: string): string {
+  const groups = normalizeOptionGroups(product.optionGroups);
+  const opts = Object.entries(line.selectedOptions ?? {}).map(([groupName, label]) => {
+    const val = groups.find((g) => g.name === groupName)?.values.find((v) => v.label === label);
+    return val?.nameTranslation?.[locale] ?? val?.label ?? label;
+  });
+  const tops = (line.toppings ?? []).map((tp) => `+${tp.nameTranslation?.[locale] ?? tp.name}`);
+  return [...opts, ...tops].filter(Boolean).join(" · ");
+}
 
 // ── ProductPickerDrawer ───────────────────────────────────────────────────────
 
@@ -166,21 +213,11 @@ function ProductPickerDrawer({
 }) {
   const locale = useLocale();
   const t = useTranslations();
-  const [draft, setDraft] = useState<Map<string, DraftValue>>(() => {
-    const m = new Map<string, DraftValue>();
-    initialItems.forEach((item) =>
-      m.set(item.productId, {
-        quantity: item.quantity,
-        selectedOptions: item.selectedOptions ?? {},
-        toppings: item.toppings ?? [],
-        note: item.note ?? undefined,
-      }),
-    );
-    return m;
-  });
+  const [draft, setDraft] = useState<DraftLine[]>(() => initialItems.map(toDraftLine));
   const [activeCategoryId, setActiveCategoryId] = useState<string | undefined>();
   const [search, setSearch] = useState("");
-  const [customizeTarget, setCustomizeTarget] = useState<ApiProduct | null>(null);
+  // lineKey = null → thêm dòng mới; có key → sửa đúng dòng đó
+  const [customizeTarget, setCustomizeTarget] = useState<{ product: ApiProduct; lineKey: string | null } | null>(null);
   const { data: categories = [] } = useCategoriesQuery();
   const categoryItems = useMemo(
     () => [
@@ -199,43 +236,31 @@ function ProductPickerDrawer({
     : allProducts
   ).slice()
 
-  const totalCount = Array.from(draft.values()).reduce((s, v) => s + v.quantity, 0);
+  const totalCount = draft.reduce((s, l) => s + l.quantity, 0);
 
-  const setQty = (productId: string, qty: number) => {
-    setDraft((prev) => {
-      const next = new Map(prev);
-      if (qty <= 0) {
-        next.delete(productId);
-      } else {
-        const existing = prev.get(productId);
-        next.set(productId, { ...(existing ?? { selectedOptions: {}, toppings: [] }), quantity: qty });
-      }
-      return next;
-    });
+  const setLineQty = (key: string, qty: number) => {
+    setDraft((prev) =>
+      qty <= 0 ? prev.filter((l) => l.key !== key) : prev.map((l) => (l.key === key ? { ...l, quantity: qty } : l)),
+    );
+  };
+
+  const confirmLine = (productId: string, lineKey: string | null, value: DraftValue) => {
+    setDraft((prev) =>
+      mergeLines(
+        lineKey
+          ? prev.map((l) => (l.key === lineKey ? { ...l, ...value } : l))
+          : [...prev, { key: `new-${Date.now()}`, productId, ...value }],
+      ),
+    );
   };
 
   const handleSave = async () => {
-    const items: DraftItem[] = Array.from(draft.entries()).map(([productId, v]) => ({
-      productId,
-      ...v,
-    }));
-    await onSave(items);
+    await onSave(draft.map(stripKey));
   };
 
   useEffect(() => {
     if (!open) return;
-    setDraft(() => {
-      const m = new Map<string, DraftValue>();
-      initialItems.forEach((item) =>
-        m.set(item.productId, {
-          quantity: item.quantity,
-          selectedOptions: item.selectedOptions ?? {},
-          toppings: item.toppings ?? [],
-          note: item.note ?? undefined,
-        }),
-      );
-      return m;
-    });
+    setDraft(initialItems.map(toDraftLine));
     setCustomizeTarget(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
@@ -259,15 +284,15 @@ function ProductPickerDrawer({
             className="relative flex h-[90dvh] w-full flex-col overflow-hidden rounded-t-3xl bg-white sm:h-[88vh] sm:max-w-3xl sm:rounded-3xl lg:max-w-5xl xl:max-w-6xl"
           >
             <ProductQuickAddModal
-              product={customizeTarget}
+              product={customizeTarget?.product ?? null}
               open={!!customizeTarget}
               onClose={() => setCustomizeTarget(null)}
               onGroupConfirm={(value) => {
                 if (!customizeTarget) return;
-                setDraft((prev) => new Map(prev).set(customizeTarget.id, value));
+                confirmLine(customizeTarget.product.id, customizeTarget.lineKey, value);
                 setCustomizeTarget(null);
               }}
-              groupInitial={customizeTarget ? draft.get(customizeTarget.id) : undefined}
+              groupInitial={customizeTarget?.lineKey ? draft.find((l) => l.key === customizeTarget.lineKey) : undefined}
             />
 
             <div className="flex shrink-0 items-center justify-between gap-3 border-b border-black/6 px-5 py-4">
@@ -335,8 +360,10 @@ function ProductPickerDrawer({
               ) : (
                 <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
                   {products.map((product) => {
-                    const draftVal = draft.get(product.id);
-                    const qty = draftVal?.quantity ?? 0;
+                    const lines = draft.filter((l) => l.productId === product.id);
+                    const qty = lines.reduce((s, l) => s + l.quantity, 0);
+                    const lastLine = lines[lines.length - 1];
+                    const addNew = () => setCustomizeTarget({ product, lineKey: null });
                     const price = product.finalPrice ?? parseFloat(product.price);
                     const originalPrice = product.discountPercent > 0 ? parseFloat(product.price) : null;
                     const thumb = product.imageUrls[0];
@@ -353,7 +380,7 @@ function ProductPickerDrawer({
                         <button
                           type="button"
                           disabled={unavailable}
-                          onClick={() => !unavailable && setCustomizeTarget(product)}
+                          onClick={() => !unavailable && addNew()}
                           className="relative aspect-[4/3] w-full overflow-hidden rounded-t-2xl bg-black/4"
                         >
                           {thumb ? (
@@ -399,6 +426,31 @@ function ProductPickerDrawer({
                           <p className="line-clamp-2 text-xs font-semibold leading-snug text-foreground">
                             {getDisplayName(product, locale)}
                           </p>
+                          {lines.length > 0 && (
+                            <div className="flex flex-col gap-1">
+                              {lines.map((l) => (
+                                <div key={l.key} className="flex items-center gap-1">
+                                  <button
+                                    type="button"
+                                    onClick={() => setCustomizeTarget({ product, lineKey: l.key })}
+                                    className="flex min-w-0 flex-1 items-center gap-1 rounded-full bg-[#1a3c34]/6 px-2 py-0.5 text-left text-[10px] font-medium text-[#1a3c34] hover:bg-[#1a3c34]/12"
+                                  >
+                                    <span className="shrink-0 font-bold tabular-nums">{l.quantity}×</span>
+                                    <span className="truncate">{lineSummary(product, l, locale) || t("group_line_default")}</span>
+                                    <Pencil className="ml-auto size-2.5 shrink-0 opacity-50" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setLineQty(l.key, 0)}
+                                    aria-label={t("group_line_remove")}
+                                    className="flex size-5 shrink-0 items-center justify-center rounded-full text-foreground/35 hover:bg-red-50 hover:text-red-500"
+                                  >
+                                    <X className="size-3" />
+                                  </button>
+                                </div>
+                              ))}
+                            </div>
+                          )}
                           <div className="flex items-center justify-between gap-1">
                             <div className="flex flex-col">
                               <span className="text-xs font-bold tabular-nums text-[#26634d]">
@@ -415,7 +467,7 @@ function ProductPickerDrawer({
                             ) : qty === 0 ? (
                               <button
                                 type="button"
-                                onClick={() => setCustomizeTarget(product)}
+                                onClick={addNew}
                                 className="flex size-6 items-center justify-center rounded-full bg-[#1a3c34] text-white shadow-sm transition hover:opacity-90"
                               >
                                 <Plus className="size-3.5" />
@@ -424,21 +476,18 @@ function ProductPickerDrawer({
                               <div className="flex items-center gap-1">
                                 <button
                                   type="button"
-                                  onClick={() => setQty(product.id, qty - 1)}
+                                  onClick={() => lastLine && setLineQty(lastLine.key, lastLine.quantity - 1)}
                                   className="flex size-6 items-center justify-center rounded-full border border-black/10 bg-white text-foreground/70 hover:bg-black/6"
                                 >
                                   <Minus className="size-3" />
                                 </button>
-                                <button
-                                  type="button"
-                                  onClick={() => setCustomizeTarget(product)}
-                                  className="min-w-[1.25rem] text-center text-xs font-bold tabular-nums text-foreground hover:text-[#1a3c34]"
-                                >
+                                <span className="min-w-[1.25rem] text-center text-xs font-bold tabular-nums text-foreground">
                                   {qty}
-                                </button>
+                                </span>
                                 <button
                                   type="button"
-                                  onClick={() => setQty(product.id, qty + 1)}
+                                  onClick={addNew}
+                                  aria-label={t("group_line_add_variant")}
                                   className="flex size-6 items-center justify-center rounded-full bg-[#1a3c34] text-white shadow-sm transition hover:opacity-90"
                                 >
                                   <Plus className="size-3" />
@@ -483,8 +532,8 @@ function ParticipantRow({
   isMeHost,
   groupStatus,
   paymentMode,
-  removingProductId,
-  editSavingProductId,
+  removingItemId,
+  editSavingItemId,
   isKicking,
   cardMode,
   onConfirmPaid,
@@ -500,15 +549,15 @@ function ParticipantRow({
   isMeHost: boolean;
   groupStatus: GroupOrderState["status"];
   paymentMode: GroupOrderState["paymentMode"];
-  removingProductId?: string | null;
-  editSavingProductId?: string | null;
+  removingItemId?: string | null;
+  editSavingItemId?: string | null;
   isKicking?: boolean;
   cardMode?: boolean;
   onConfirmPaid?: (participantId: string) => void;
   onKick?: (participantId: string) => void;
   onOpenPicker?: () => void;
-  onRemoveItem?: (productId: string) => void;
-  onEditItem?: (productId: string) => void;
+  onRemoveItem?: (itemId: string) => void;
+  onEditItem?: (itemId: string) => void;
   /** Món đang được tính là ly thưởng 0đ của host. */
   rewardItemId?: string | null;
   rewardAmount?: number;
@@ -649,8 +698,8 @@ function ParticipantRow({
             const lineTotal = (item.unitPrice + toppingTotal) * item.quantity;
             const isReward = !!rewardItemId && item.id === rewardItemId && rewardAmount > 0;
             const canRemove = isMe && groupStatus === "collecting" && !participant.isReady;
-            const isRemoving = removingProductId === item.productId;
-            const isSaving = editSavingProductId === item.productId;
+            const isRemoving = removingItemId === item.id;
+            const isSaving = editSavingItemId === item.id;
 
             return (
               <div key={item.id} className={`flex items-start gap-3 transition-opacity ${isSaving ? "opacity-60" : ""}`}>
@@ -752,16 +801,16 @@ function ParticipantRow({
                   <div className="mt-0.5 flex shrink-0 items-center gap-1">
                     <button
                       type="button"
-                      onClick={() => onEditItem?.(item.productId)}
-                      disabled={!!removingProductId || isSaving}
+                      onClick={() => onEditItem?.(item.id)}
+                      disabled={!!removingItemId || isSaving}
                       className="flex size-7 items-center justify-center rounded-full bg-black/6 text-foreground/35 transition-colors hover:bg-[#1a3c34]/10 hover:text-[#1a3c34] disabled:pointer-events-none"
                     >
                       {isSaving ? <Loader2 className="size-3.5 animate-spin" /> : <Pencil className="size-3.5" />}
                     </button>
                     <button
                       type="button"
-                      onClick={() => !isRemoving && onRemoveItem?.(item.productId)}
-                      disabled={!!removingProductId || isSaving}
+                      onClick={() => !isRemoving && onRemoveItem?.(item.id)}
+                      disabled={!!removingItemId || isSaving}
                       className={`flex size-7 items-center justify-center rounded-full transition-colors disabled:pointer-events-none ${isRemoving
                         ? "bg-red-50 text-red-400"
                         : "bg-black/6 text-foreground/35 hover:bg-red-50 hover:text-red-500"
@@ -1196,11 +1245,9 @@ export function GroupOrderPageShell() {
   const [lockLoading, setLockLoading] = useState(false);
   const [showPicker, setShowPicker] = useState(false);
   const [pickerSaving, setPickerSaving] = useState(false);
-  const [editTargetProductId, setEditTargetProductId] = useState<string | null>(null);
-  const [editSavingProductId, setEditSavingProductId] = useState<string | null>(null);
-  const [removingProductId, setRemovingProductId] = useState<string | null>(null);
-
-  const { data: editTargetProduct } = useProductByIdQuery(editTargetProductId);
+  const [editTargetItemId, setEditTargetItemId] = useState<string | null>(null);
+  const [editSavingItemId, setEditSavingItemId] = useState<string | null>(null);
+  const [removingItemId, setRemovingItemId] = useState<string | null>(null);
 
   // Derived from server state — not localStorage — so all participants see the same value
   const shippingFeeMode = state?.shippingFeeMode ?? "split";
@@ -1218,11 +1265,15 @@ export function GroupOrderPageShell() {
 
   const socketRef = useRef<Socket | null>(null);
 
-  const me = state?.participants.find(
-    (p) => (myParticipantId && p.id === myParticipantId) || (user?.id && p.userId === user.id),
+  const me = state?.participants.find((p) =>
+    user?.id
+      ? p.userId === user.id || (p.id === myParticipantId && !p.userId)
+      : p.id === myParticipantId,
   );
   const host = state?.participants?.find((x) => x.isHost === true)
   const isHost = me?.isHost ?? false;
+  const editTargetItem = editTargetItemId ? me?.items.find((i) => i.id === editTargetItemId) : undefined;
+  const { data: editTargetProduct } = useProductByIdQuery(editTargetItem?.productId ?? null);
 
   const { permission: pushPermission, subscribe: subscribePush } =
     usePushSubscription(myParticipantId);
@@ -1293,8 +1344,21 @@ export function GroupOrderPageShell() {
 
   useEffect(() => {
     if (!state) return;
-    const storedSession = localStorage.getItem(SESSION_KEY(token));
-    const storedParticipant = localStorage.getItem(PARTICIPANT_KEY(token));
+    let storedSession = localStorage.getItem(SESSION_KEY(token));
+    let storedParticipant = localStorage.getItem(PARTICIPANT_KEY(token));
+    // Phiên lưu trên máy thuộc tài khoản khác (đăng xuất A rồi đăng nhập B): bỏ phiên của A,
+    // nếu không B sẽ được tính vào nhóm nhưng màn hình vẫn coi "bạn" là A.
+    if (storedSession && user) {
+      const owner = state.participants.find((p) => p.id === storedParticipant);
+      if (owner?.userId && owner.userId !== user.id) {
+        localStorage.removeItem(SESSION_KEY(token));
+        localStorage.removeItem(PARTICIPANT_KEY(token));
+        setSessionToken(null);
+        setMyParticipantId(null);
+        storedSession = null;
+        storedParticipant = null;
+      }
+    }
     if (storedSession) {
       // Verify the stored participant still exists — if not, they were kicked.
       // Clear the stale session so they go through the join flow again.
@@ -1753,14 +1817,12 @@ export function GroupOrderPageShell() {
   };
 
   const handleDirectEditConfirm = async (value: GroupOrderDraftValue) => {
-    if (!sessionToken || !me || !editTargetProductId) return;
-    const savedId = editTargetProductId;
-    setEditSavingProductId(savedId);
+    if (!sessionToken || !me || !editTargetItemId) return;
+    const savedId = editTargetItemId;
+    setEditSavingItemId(savedId);
     try {
-      const updatedItems = me.items.map((item) =>
-        item.productId === savedId
-          ? { productId: item.productId, ...value }
-          : { productId: item.productId, quantity: item.quantity, selectedOptions: item.selectedOptions, toppings: item.toppings, note: item.note ?? undefined },
+      const updatedItems = mergeLines(
+        me.items.map((item) => (item.id === savedId ? { productId: item.productId, ...value } : stripKey(toDraftLine(item)))),
       );
       const newState = await updateGroupOrderItems(token, sessionToken, updatedItems);
       setState(newState);
@@ -1769,23 +1831,15 @@ export function GroupOrderPageShell() {
       const msg = err?.response?.data?.message ?? "Có lỗi xảy ra.";
       toast.error(typeof msg === "string" ? msg : msg.join(", "));
     } finally {
-      setEditSavingProductId(null);
+      setEditSavingItemId(null);
     }
   };
 
-  const handleRemoveItem = async (productId: string) => {
+  const handleRemoveItem = async (itemId: string) => {
     if (!sessionToken || !me) return;
-    setRemovingProductId(productId);
+    setRemovingItemId(itemId);
     try {
-      const remaining = me.items
-        .filter((item) => item.productId !== productId)
-        .map((item) => ({
-          productId: item.productId,
-          quantity: item.quantity,
-          selectedOptions: item.selectedOptions,
-          toppings: item.toppings,
-          note: item.note ?? undefined,
-        }));
+      const remaining = me.items.filter((item) => item.id !== itemId).map((item) => stripKey(toDraftLine(item)));
       const newState = await updateGroupOrderItems(token, sessionToken, remaining);
       setState(newState);
     } catch (e: unknown) {
@@ -1793,7 +1847,7 @@ export function GroupOrderPageShell() {
       const msg = err?.response?.data?.message ?? "Có lỗi xảy ra.";
       toast.error(typeof msg === "string" ? msg : msg.join(", "));
     } finally {
-      setRemovingProductId(null);
+      setRemovingItemId(null);
     }
   };
 
@@ -1859,8 +1913,16 @@ export function GroupOrderPageShell() {
             onSubmit={(e) => { e.preventDefault(); if (guestNameInput.trim()) void handleJoin(guestNameInput); }}
             className="space-y-3"
           >
+            {/* Khai báo rõ là biệt danh: thiếu name/autoComplete thì Chrome đoán là "tên trên thẻ" và gợi ý thẻ ngân hàng. */}
             <input
               type="text"
+              name="group-display-name"
+              autoComplete="nickname"
+              autoCapitalize="words"
+              spellCheck={false}
+              data-1p-ignore
+              data-lpignore="true"
+              data-form-type="other"
               autoFocus
               value={guestNameInput}
               onChange={(e) => setGuestNameInput(e.target.value)}
@@ -1955,19 +2017,10 @@ export function GroupOrderPageShell() {
       {/* Direct item edit modal — bypasses the picker */}
       <ProductQuickAddModal
         product={editTargetProduct ?? null}
-        open={!!editTargetProductId && !!editTargetProduct}
-        onClose={() => setEditTargetProductId(null)}
+        open={!!editTargetItem && !!editTargetProduct}
+        onClose={() => setEditTargetItemId(null)}
         onGroupConfirm={handleDirectEditConfirm}
-        groupInitial={
-          editTargetProductId && me
-            ? (() => {
-              const item = me.items.find((i) => i.productId === editTargetProductId);
-              return item
-                ? { quantity: item.quantity, selectedOptions: item.selectedOptions ?? {}, toppings: item.toppings ?? [], note: item.note ?? undefined }
-                : undefined;
-            })()
-            : undefined
-        }
+        groupInitial={editTargetItem ? stripKey(toDraftLine(editTargetItem)) : undefined}
       />
 
       <div className="container mx-auto max-w-[72rem] px-4 py-8 sm:px-6 sm:py-12">
@@ -2178,11 +2231,11 @@ export function GroupOrderPageShell() {
                             await withAction(() => kickGroupOrderParticipant(token, sessionToken!, participantId));
                             setKickingId(null);
                           }}
-                          removingProductId={removingProductId}
-                          editSavingProductId={editSavingProductId}
+                          removingItemId={removingItemId}
+                          editSavingItemId={editSavingItemId}
                           onOpenPicker={() => setShowPicker(true)}
-                          onRemoveItem={(productId) => void handleRemoveItem(productId)}
-                          onEditItem={(productId) => setEditTargetProductId(productId)}
+                          onRemoveItem={(itemId) => void handleRemoveItem(itemId)}
+                          onEditItem={(itemId) => setEditTargetItemId(itemId)}
                           rewardItemId={p.isHost ? pricing.hostReward.itemId : null}
                           rewardAmount={p.isHost ? pricing.hostRewardDiscount : 0}
                         />

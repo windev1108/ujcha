@@ -327,6 +327,10 @@ export interface GroupCollectionEntry {
   status: GroupCollectionEntryStatus
   claimedAt: string | null
   paidAt: string | null
+  /** Đã nhận (có thể một phần khi chuyển thiếu) */
+  paidAmount: number
+  /** host = chủ nhóm bấm xác nhận; auto = SePay tự đối soát */
+  confirmedBy: 'host' | 'auto' | null
 }
 
 export interface GroupCollection {
@@ -338,6 +342,8 @@ export interface GroupCollection {
   totalAmount: number
   collectedAmount: number
   paidCount: number
+  /** Chủ nhóm đã nối SePay → tiền vào là tự xác nhận */
+  autoConfirm: boolean
   entries: GroupCollectionEntry[]
   /** Google Sheet chỉ-xem để gửi cả nhóm; null khi chưa tạo. */
   sheetUrl: string | null
@@ -411,9 +417,30 @@ export async function downloadGroupCollectionXlsx(token: string, sessionToken: s
   return data
 }
 
-export async function fetchMyPayoutProfile(): Promise<{ bankCode: string; accountNumber: string } | null> {
-  const { data } = await api.get<{ bankCode: string; accountNumber: string } | null>(
-    '/group-orders/me/payout-profile',
-  )
+export interface PayoutProfile {
+  bankCode: string
+  accountNumber: string
+  /** Tuỳ chọn nâng cao: webhook SePay của tài khoản nhận tiền */
+  autoConfirm: {
+    enabled: boolean
+    webhookUrl: string | null
+    apiKey: string | null
+    lastWebhookAt: string | null
+  }
+}
+
+export async function fetchMyPayoutProfile(): Promise<PayoutProfile | null> {
+  const { data } = await api.get<PayoutProfile | null>('/group-orders/me/payout-profile')
   return data || null
+}
+
+/** Bật tự đối soát (gọi lại = tạo API key mới). */
+export async function enableAutoConfirm(): Promise<PayoutProfile | null> {
+  const { data } = await api.post<PayoutProfile | null>('/group-orders/me/payout-profile/sepay')
+  return data
+}
+
+export async function disableAutoConfirm(): Promise<PayoutProfile | null> {
+  const { data } = await api.delete<PayoutProfile | null>('/group-orders/me/payout-profile/sepay')
+  return data
 }

@@ -20,13 +20,11 @@ export async function generateMetadata(): Promise<Metadata> {
       title: "Đặt đơn nhóm cùng UjCha — Càng đông càng rẻ!",
       description,
       type: "website",
-      images: [{ url: "/og/group-order.png", width: 1200, height: 630, alt: "UjCha Group Order" }],
     },
     twitter: {
       card: "summary_large_image",
       title: "Đặt đơn nhóm cùng UjCha — Càng đông càng rẻ!",
       description,
-      images: ["/og/group-order.png"],
     },
   };
 }
