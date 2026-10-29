@@ -9,6 +9,11 @@ const FOLDER_MIME = 'application/vnd.google-apps.folder';
 
 export type SheetCell = string | number | boolean | null;
 
+export interface SheetRowGroup {
+  range: { startIndex: number; endIndex: number };
+  collapsed?: boolean;
+}
+
 /**
  * Google Sheets trên Drive của quán, đăng nhập bằng refresh token (scope `drive.file`:
  * app chỉ thấy file do chính nó tạo). Không dùng service account vì tài khoản dịch vụ
@@ -118,6 +123,18 @@ export class GoogleSheetsClient {
       params: { fields: 'sheets.properties.sheetId' },
     });
     return res.sheets.map((x) => x.properties.sheetId);
+  }
+
+  /** Các nhóm dòng (thu gọn/mở rộng) của một tab. */
+  async rowGroups(spreadsheetId: string, gridId: number): Promise<SheetRowGroup[]> {
+    const res = await this.request<{
+      sheets: Array<{ properties: { sheetId: number }; rowGroups?: SheetRowGroup[] }>;
+    }>({
+      url: `${SHEETS}/${spreadsheetId}`,
+      method: 'GET',
+      params: { fields: 'sheets(properties.sheetId,rowGroups(range(startIndex,endIndex),collapsed))' },
+    });
+    return res.sheets.find((x) => x.properties.sheetId === gridId)?.rowGroups ?? [];
   }
 
   /** Vùng khoá của một tab, kèm các vùng được mở cho người sửa. */

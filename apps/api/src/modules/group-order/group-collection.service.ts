@@ -14,7 +14,7 @@ import { buildXlsx } from '../../helper/xlsx';
 import { PrismaService } from '../prisma/prisma.service';
 import { GroupOrderGateway } from './group-order.gateway';
 import { GroupOrderService } from './group-order.service';
-import { GoogleSheetsClient, type SheetCell } from './google-sheets.client';
+import { GoogleSheetsClient, type SheetCell, type SheetRowGroup } from './google-sheets.client';
 
 const CODE_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
 
@@ -71,29 +71,8 @@ const SYNC_DEBOUNCE_MS = 1500;
 const COLLECTION_SHEET_GRID_ID = 0;
 /** Tab "Mã QR" riêng của bản trước — giờ QR nằm ngay trong dòng của từng người. */
 const LEGACY_QR_GRID_ID = 1;
-const GRAY = { red: 0.44, green: 0.44, blue: 0.44 };
-const INK = { red: 0.1, green: 0.1, blue: 0.1 };
-
-interface RichText {
-  text: string;
-  runs: Array<{ startIndex: number; format: Record<string, unknown> }>;
-}
-
-/** "CÓ ĐÁ" → "Có đá"; giữ nguyên giá trị đã viết hoa đúng kiểu ("Size M"). */
-function prettyOption(v: string): string {
-  const t = v.trim();
-  if (t.length > 1 && t === t.toLocaleUpperCase('vi') && t !== t.toLocaleLowerCase('vi')) {
-    const lower = t.toLocaleLowerCase('vi');
-    return lower.charAt(0).toLocaleUpperCase('vi') + lower.slice(1);
-  }
-  return t;
-}
-
-const STATUS_LABEL: Record<GroupCollectionEntryStatus, string> = {
-  pending: 'Chưa chuyển',
-  claimed: 'Đã chuyển',
-  paid: 'Chủ nhóm đã nhận',
-};
+/** Mã QR mở quá lâu thì tự thu gọn, để bảng không còn nhiều mã cùng hiện. */
+const QR_OPEN_MAX_MS = 3 * 60 * 1000;
 
 const VN_DATE = new Intl.DateTimeFormat('vi-VN', {
   timeZone: 'Asia/Ho_Chi_Minh',
@@ -168,6 +147,8 @@ export class GroupCollectionService {
   /** Ma trận QR theo URL ảnh — cùng số tiền + nội dung thì không tải lại. */
   private readonly qrCache = new Map<string, boolean[][]>();
   private readonly checkedLegacyTab = new Set<string>();
+  /** Lúc thấy nhóm mã QR của một khoản thu bắt đầu mở (theo mã khoản thu). */
+  private readonly qrOpenSince = new Map<string, number>();
 
   constructor(
     private readonly prisma: PrismaService,
@@ -482,13 +463,18 @@ export class GroupCollectionService {
    * khác nhau (dòng có mã QR cao hơn). Google không áp vùng khoá lên người sửa ẩn danh qua link,
    * nên bảng có thể bị đổi — khi đó trả `tampered` để ghi đè lại từ DB.
    */
-  private async pullTicks(c: CollectionWithEntries): Promise<{ changed: boolean; tampered: boolean }> {
-    if (!c.sheetId) return { changed: false, tampered: false };
-    const rows = await this.sheets.getValues(
-      c.sheetId,
-      `${SHEET_TITLE}!A${SHEET_FIRST_DATA_ROW}:${colLetter(SHEET_COL.paidAt)}`,
-      'FORMULA',
-    );
+  private async pullTicks(c: CollectionWithEntries): Promise<{
+    changed: boolean;
+    tampered: boolean;
+    groups: SheetRowGroup[];
+    open: Map<string, SheetRowGroup>;
+  }> {
+    const open = new Map<string, SheetRowGroup>();
+    if (!c.sheetId) return { changed: false, tampered: false, groups: [], open };
+    const [rows, groups] = await Promise.all([
+      this.sheets.getValues(c.sheetId, `${SHEET_TITLE}!A${SHEET_FIRST_DATA_ROW}:${colLetter(SHEET_COL.paidAt)}`, 'FORMULA'),
+      this.sheets.rowGroups(c.sheetId, COLLECTION_SHEET_GRID_ID),
+    ]);
     const byContent = new Map(c.entries.map((e) => [transferContent(e.code, e.name), e]));
     const ticked = new Map<string, boolean>();
     let tampered = false;
@@ -506,11 +492,23 @@ export class GroupCollectionService {
         continue;
       }
       ticked.set(e.code, row[SHEET_COL.tick] === true);
-      if (row[SHEET_COL.name] !== e.name || Number(row[SHEET_COL.amount]) !== Number(e.amount)) {
+      if (
+        row[SHEET_COL.name] !== e.name ||
+        Number(row[SHEET_COL.amount]) !== Number(e.amount) ||
+        row[SHEET_COL.status] !== (e.status === GroupCollectionEntryStatus.paid)
+      ) {
         tampered = true;
       }
     }
     if (ticked.size !== c.entries.length) tampered = true;
+
+    // Nhóm mã QR nằm ngay dưới dòng tên → dòng trước nhóm cho biết của ai.
+    for (const g of groups) {
+      if (g.collapsed) continue;
+      const content = rows[g.range.startIndex - 1 - (SHEET_FIRST_DATA_ROW - 1)]?.[SHEET_COL.content];
+      const e = typeof content === 'string' ? byContent.get(content) : undefined;
+      if (e) open.set(e.code, g);
+    }
 
     let changed = false;
     for (const e of c.entries) {
@@ -535,7 +533,7 @@ export class GroupCollectionService {
         changed = true;
       }
     }
-    return { changed, tampered };
+    return { changed, tampered, groups, open };
   }
 
   /**
@@ -594,11 +592,13 @@ export class GroupCollectionService {
     });
     for (const c of active) {
       try {
-        const { changed, tampered } = await this.pullTicks(c);
+        const { changed, tampered, open } = await this.pullTicks(c);
         if (changed) await this.broadcast(c.groupOrder.token);
         else if (tampered) {
-          this.logger.warn(`Bảng thu tiền bị sửa ngoài cột "Đã chuyển" — ghi đè lại (${c.groupOrder.token}).`);
+          this.logger.warn(`Bảng thu tiền bị sửa ngoài cột "Tôi đã chuyển" — ghi đè lại (${c.groupOrder.token}).`);
           this.scheduleSheetSync(c.groupOrder.token);
+        } else {
+          await this.collapseStaleQr(c, open);
         }
       } catch (err) {
         this.logger.warn(`Đọc Google Sheet thất bại (${c.groupOrder.token}): ${String(err)}`);
@@ -606,13 +606,47 @@ export class GroupCollectionService {
     }
   }
 
+  /** Thu gọn mã QR đã mở quá QR_OPEN_MAX_MS — trạng thái mở/gọn của Google Sheets là chung cho mọi người xem. */
+  private async collapseStaleQr(c: CollectionWithEntries, open: Map<string, SheetRowGroup>, now = Date.now()) {
+    for (const e of c.entries) if (!open.has(e.code)) this.qrOpenSince.delete(e.code);
+    const stale: SheetRowGroup[] = [];
+    for (const [code, g] of open) {
+      const since = this.qrOpenSince.get(code);
+      if (since === undefined) this.qrOpenSince.set(code, now);
+      else if (now - since >= QR_OPEN_MAX_MS) {
+        stale.push(g);
+        this.qrOpenSince.delete(code);
+      }
+    }
+    if (stale.length === 0 || !c.sheetId) return;
+    await this.sheets.batchUpdate(
+      c.sheetId,
+      stale.map((g) => ({
+        updateDimensionGroup: {
+          dimensionGroup: {
+            range: { sheetId: COLLECTION_SHEET_GRID_ID, dimension: 'ROWS', ...g.range },
+            depth: 1,
+            collapsed: true,
+          },
+          fields: 'collapsed',
+        },
+      })),
+    );
+  }
+
+  /**
+   * Mỗi người 1 dòng thông tin; ai còn chưa chuyển có thêm nhóm dòng vẽ mã QR ngay bên dưới,
+   * mặc định thu gọn — bấm dấu + ở lề trái dòng của mình mới hiện, để màn hình không có nhiều mã cùng lúc
+   * (camera dễ quét nhầm mã người khác).
+   */
   private async syncSheetNow(token: string) {
     const go = await this.loadGroup(token);
     let c = await this.loadCollection(go.id);
     if (!c?.sheetId) return;
     const fileId = c.sheetId;
     // Đọc tick mới nhất trước khi ghi đè, để không xoá mất ô thành viên vừa tick.
-    if ((await this.pullTicks(c)).changed) {
+    const pulled = await this.pullTicks(c);
+    if (pulled.changed) {
       c = (await this.loadCollection(go.id))!;
       this.gateway.broadcastCollection(token, this.view(go, c));
     }
@@ -624,22 +658,18 @@ export class GroupCollectionService {
     const collected = paid.reduce((s, e) => s + Number(e.paidAmount), 0);
     const fmt = (d: Date | null) => (d ? VN_DATETIME.format(d) : '');
 
-    // Mỗi người một khối dòng: còn nợ thì cao bằng mã QR (mỗi dòng = 1 hàng chấm), đã trả thì 1 dòng.
-    const blocks: Array<{ e: (typeof c.entries)[number]; start: number; height: number; matrix: boolean[][] | null }> = [];
+    const blocks: Array<{ e: (typeof c.entries)[number]; row: number; matrix: boolean[][] | null }> = [];
     let cursor = SHEET_FIRST_DATA_ROW - 1;
     for (const e of c.entries) {
-      const content = transferContent(e.code, e.name);
-      const owes = c.sheetWithQr && e.status !== GroupCollectionEntryStatus.paid;
+      const owes = c.sheetWithQr && e.status === GroupCollectionEntryStatus.pending;
       const matrix = owes
-        ? await this.qrMatrix(qrOnlyPngUrl(c.bankCode, c.accountNumber, Number(e.amount), content))
+        ? await this.qrMatrix(
+            qrOnlyPngUrl(c.bankCode, c.accountNumber, Number(e.amount), transferContent(e.code, e.name)),
+          )
         : null;
       const usable = matrix && matrix.length + QR_QUIET * 2 <= QR_COLS ? matrix : null;
-      const lines = (items.get(e.participantId)?.text.split('\n').length ?? 1) + 1;
-      const height = usable
-        ? Math.max(usable.length + QR_QUIET * 2, Math.ceil((lines * 17) / QR_MODULE_PX))
-        : 1;
-      blocks.push({ e, start: cursor, height, matrix: usable });
-      cursor += height;
+      blocks.push({ e, row: cursor, matrix: usable });
+      cursor += 1 + (usable ? usable.length + QR_QUIET * 2 : 0);
     }
     const rowCount = Math.max(200, cursor + 20);
 
@@ -648,11 +678,11 @@ export class GroupCollectionService {
     header[SHEET_COL.name] = 'Thành viên';
     header[SHEET_COL.items] = 'Món';
     header[SHEET_COL.amount] = 'Số tiền';
-    header[SHEET_COL.qr] = c.sheetWithQr ? 'Mã QR — quét bằng app ngân hàng' : '';
+    header[SHEET_COL.qr] = c.sheetWithQr ? 'Mã QR' : '';
     header[SHEET_COL.content] = 'Nội dung chuyển khoản';
-    header[SHEET_COL.tick] = '☑ Đã chuyển';
-    header[SHEET_COL.status] = 'Trạng thái';
-    header[SHEET_COL.paidAt] = 'Chủ nhóm xác nhận lúc';
+    header[SHEET_COL.tick] = 'Tôi đã chuyển';
+    header[SHEET_COL.status] = 'Chủ nhóm đã nhận';
+    header[SHEET_COL.paidAt] = 'Chủ nhóm nhận lúc';
 
     const rows: SheetCell[][] = [
       [`Thu tiền đơn nhóm ${go.order?.paymentCode ?? ''}`.trim()],
@@ -664,27 +694,29 @@ export class GroupCollectionService {
         null,
         'Cách trả',
         c.sheetWithQr
-          ? 'Quét mã QR ở dòng của bạn (dùng điện thoại thì chụp màn hình rồi quét từ ảnh), chuyển xong tick ô "Đã chuyển".'
-          : 'Chuyển khoản theo nội dung ở dòng của bạn, xong thì tick ô "Đã chuyển".',
+          ? 'Bấm dấu + ở lề trái (cạnh số thứ tự dòng) của dòng tên bạn để mở mã QR, quét bằng app ngân hàng. Chuyển xong tick "Tôi đã chuyển". Chủ nhóm nhận được tiền sẽ tự hiện "Chủ nhóm đã nhận".'
+          : 'Chuyển khoản theo nội dung ở dòng của bạn, xong thì tick "Tôi đã chuyển". Chủ nhóm nhận được tiền sẽ tự hiện "Chủ nhóm đã nhận".',
       ],
       header,
     ];
-    blocks.forEach(({ e, height }, i) => {
+    blocks.forEach(({ e, matrix }, i) => {
       const row: SheetCell[] = [];
       row[SHEET_COL.index] = i + 1;
       row[SHEET_COL.name] = e.name;
-      row[SHEET_COL.items] = items.get(e.participantId)?.text ?? '';
+      row[SHEET_COL.items] = items.get(e.participantId) ?? '';
       row[SHEET_COL.amount] = Number(e.amount);
+      row[SHEET_COL.qr] = matrix ? '◀ Bấm dấu + bên trái để mở QR' : '';
       row[SHEET_COL.content] = transferContent(e.code, e.name);
       row[SHEET_COL.tick] = e.status !== GroupCollectionEntryStatus.pending;
-      row[SHEET_COL.status] = STATUS_LABEL[e.status];
+      row[SHEET_COL.status] = e.status === GroupCollectionEntryStatus.paid;
       row[SHEET_COL.paidAt] = fmt(e.paidAt);
-      rows.push(row, ...Array.from({ length: height - 1 }, () => []));
+      rows.push(row, ...Array.from({ length: matrix ? matrix.length + QR_QUIET * 2 : 0 }, () => []));
     });
     await this.sheets.replaceValues(fileId, SHEET_TITLE, rows);
 
     const sheetId = COLLECTION_SHEET_GRID_ID;
     const first = SHEET_FIRST_DATA_ROW - 1;
+    const lastCol = SHEET_COL.paidAt + 1;
     const white = { red: 1, green: 1, blue: 1 };
     const black = { red: 0, green: 0, blue: 0 };
     const bg: Record<GroupCollectionEntryStatus, { red: number; green: number; blue: number }> = {
@@ -694,39 +726,48 @@ export class GroupCollectionService {
     };
     const col = (index: number) => ({ startColumnIndex: index, endColumnIndex: index + 1 });
     const qrCols = { startColumnIndex: SHEET_COL.qr, endColumnIndex: SHEET_COL.qr + QR_COLS };
-    const textCols = [
-      SHEET_COL.index,
-      SHEET_COL.name,
-      SHEET_COL.items,
-      SHEET_COL.amount,
-      SHEET_COL.content,
-      SHEET_COL.tick,
-      SHEET_COL.status,
-      SHEET_COL.paidAt,
-    ];
     const widths: Array<[number, number]> = [
       [SHEET_COL.index, 44],
       [SHEET_COL.name, 150],
-      [SHEET_COL.items, 300],
+      [SHEET_COL.items, 280],
       [SHEET_COL.amount, 100],
       [SHEET_COL.content, 190],
-      [SHEET_COL.tick, 100],
-      [SHEET_COL.status, 150],
+      [SHEET_COL.tick, 110],
+      [SHEET_COL.status, 140],
       [SHEET_COL.paidAt, 160],
     ];
+    const line = { style: 'SOLID', color: { red: 0.85, green: 0.85, blue: 0.85 } };
+    const rowsRange = (startRowIndex: number, endRowIndex: number) => ({
+      sheetId,
+      startRowIndex,
+      endRowIndex,
+      startColumnIndex: 0,
+      endColumnIndex: lastCol,
+    });
 
     const requests: unknown[] = [
+      // Bố cục dòng đổi theo ai còn nợ → bỏ nhóm cũ rồi dựng lại.
+      ...pulled.groups.map((g) => ({
+        deleteDimensionGroup: {
+          range: { sheetId, dimension: 'ROWS', startIndex: g.range.startIndex, endIndex: g.range.endIndex },
+        },
+      })),
       {
         updateSheetProperties: {
           properties: {
             sheetId,
-            // Ẩn lưới: đường lưới chạy xuyên mã QR làm app ngân hàng khó quét — tự kẻ viền bảng bên dưới.
-            gridProperties: { frozenRowCount: first, rowCount, columnCount: SHEET_COL.paidAt + 1, hideGridlines: true },
+            // Nút + nằm ở lề trái dòng tên ngay trên mã QR. Ẩn lưới: đường lưới chạy xuyên mã làm app ngân hàng khó quét.
+            gridProperties: {
+              frozenRowCount: first,
+              rowCount,
+              columnCount: lastCol,
+              hideGridlines: true,
+              rowGroupControlAfter: false,
+            },
           },
-          fields: 'gridProperties(frozenRowCount,rowCount,columnCount,hideGridlines)',
+          fields: 'gridProperties(frozenRowCount,rowCount,columnCount,hideGridlines,rowGroupControlAfter)',
         },
       },
-      // Xoá bố cục cũ (ô gộp, màu, checkbox) trước khi dựng lại — số dòng mỗi người có thể đã đổi.
       { unmergeCells: { range: { sheetId, startRowIndex: first - 1, endRowIndex: rowCount } } },
       {
         repeatCell: {
@@ -738,8 +779,8 @@ export class GroupCollectionService {
       {
         updateDimensionProperties: {
           range: { sheetId, dimension: 'ROWS', startIndex: first, endIndex: rowCount },
-          properties: { pixelSize: 21 },
-          fields: 'pixelSize',
+          properties: { pixelSize: 24, hiddenByUser: false },
+          fields: 'pixelSize,hiddenByUser',
         },
       },
       {
@@ -763,12 +804,7 @@ export class GroupCollectionService {
           fields: 'userEnteredFormat(textFormat,backgroundColor,wrapStrategy,verticalAlignment)',
         },
       },
-      {
-        mergeCells: {
-          range: { sheetId, startRowIndex: first - 1, endRowIndex: first, ...qrCols },
-          mergeType: 'MERGE_ALL',
-        },
-      },
+      { mergeCells: { range: { sheetId, startRowIndex: first - 1, endRowIndex: first, ...qrCols }, mergeType: 'MERGE_ALL' } },
       {
         repeatCell: {
           range: { sheetId, startRowIndex: 2, endRowIndex: 4, ...col(2) },
@@ -790,109 +826,59 @@ export class GroupCollectionService {
           fields: 'pixelSize,hiddenByUser',
         },
       },
+      { updateBorders: { range: rowsRange(first - 1, first), top: line, bottom: line, left: line, right: line } },
     ];
 
-    const line = { style: 'SOLID', color: { red: 0.85, green: 0.85, blue: 0.85 } };
-    // Viền giữa các cột chữ; vùng QR chỉ có viền ngoài để không cắt ngang mã.
-    const borders = (startRowIndex: number, endRowIndex: number) => [
-      {
-        updateBorders: {
-          range: { sheetId, startRowIndex, endRowIndex, startColumnIndex: 0, endColumnIndex: SHEET_COL.paidAt + 1 },
-          top: line,
-          bottom: line,
-          left: line,
-          right: line,
-        },
-      },
-      {
-        updateBorders: {
-          range: { sheetId, startRowIndex, endRowIndex, startColumnIndex: 0, endColumnIndex: SHEET_COL.qr },
-          right: line,
-          innerVertical: line,
-        },
-      },
-      {
-        updateBorders: {
-          range: { sheetId, startRowIndex, endRowIndex, startColumnIndex: SHEET_COL.content, endColumnIndex: SHEET_COL.paidAt + 1 },
-          left: line,
-          innerVertical: line,
-        },
-      },
-    ];
-    requests.push(...borders(first - 1, first));
-
-    for (const { e, start, height, matrix } of blocks) {
-      const end = start + height;
-      requests.push(...borders(start, end));
+    for (const { e, row, matrix } of blocks) {
       requests.push(
         {
           repeatCell: {
-            range: { sheetId, startRowIndex: start, endRowIndex: end, startColumnIndex: 0, endColumnIndex: SHEET_COL.paidAt + 1 },
-            cell: { userEnteredFormat: { backgroundColor: bg[e.status], verticalAlignment: 'MIDDLE' } },
-            fields: 'userEnteredFormat(backgroundColor,verticalAlignment)',
+            range: rowsRange(row, row + 1),
+            cell: { userEnteredFormat: { backgroundColor: bg[e.status], verticalAlignment: 'MIDDLE', wrapStrategy: 'CLIP' } },
+            fields: 'userEnteredFormat(backgroundColor,verticalAlignment,wrapStrategy)',
+          },
+        },
+        {
+          updateBorders: {
+            range: rowsRange(row, row + 1),
+            top: line,
+            bottom: line,
+            left: line,
+            right: line,
+            innerVertical: line,
           },
         },
         {
           repeatCell: {
-            range: { sheetId, startRowIndex: start, endRowIndex: end, ...col(SHEET_COL.amount) },
+            range: { sheetId, startRowIndex: row, endRowIndex: row + 1, ...col(SHEET_COL.amount) },
             cell: { userEnteredFormat: { numberFormat: { type: 'NUMBER', pattern: '#,##0"đ"' } } },
             fields: 'userEnteredFormat.numberFormat',
           },
         },
-        {
-          repeatCell: {
-            range: { sheetId, startRowIndex: start, endRowIndex: end, ...col(SHEET_COL.items) },
-            cell: { userEnteredFormat: { wrapStrategy: 'WRAP' } },
-            fields: 'userEnteredFormat.wrapStrategy',
-          },
-        },
-        {
-          setDataValidation: {
-            range: { sheetId, startRowIndex: start, endRowIndex: start + 1, ...col(SHEET_COL.tick) },
-            rule: { condition: { type: 'BOOLEAN' }, strict: true },
-          },
-        },
-        {
-          repeatCell: {
-            range: { sheetId, startRowIndex: start, endRowIndex: end, ...col(SHEET_COL.tick) },
-            cell: { userEnteredFormat: { horizontalAlignment: 'CENTER' } },
-            fields: 'userEnteredFormat.horizontalAlignment',
-          },
-        },
-      );
-      const rich = items.get(e.participantId);
-      if (rich) {
-        requests.push({
-          updateCells: {
-            start: { sheetId, rowIndex: start, columnIndex: SHEET_COL.items },
-            rows: [{ values: [{ userEnteredValue: { stringValue: rich.text }, textFormatRuns: rich.runs }] }],
-            fields: 'userEnteredValue,textFormatRuns',
-          },
-        });
-      }
-
-      if (!matrix) {
-        requests.push(
+        // Hai cột trạng thái đều là ô tick: "Tôi đã chuyển" thành viên tick, "Chủ nhóm đã nhận" hệ thống điền (khoá).
+        ...[SHEET_COL.tick, SHEET_COL.status].flatMap((ci) => [
           {
-            mergeCells: {
-              range: { sheetId, startRowIndex: start, endRowIndex: end, ...qrCols },
-              mergeType: 'MERGE_ALL',
+            setDataValidation: {
+              range: { sheetId, startRowIndex: row, endRowIndex: row + 1, ...col(ci) },
+              rule: { condition: { type: 'BOOLEAN' }, strict: true },
             },
           },
-          { autoResizeDimensions: { dimensions: { sheetId, dimension: 'ROWS', startIndex: start, endIndex: end } } },
-        );
-        continue;
-      }
-      // Gộp dọc các ô chữ để khối trông như một dòng; cột QR giữ từng ô để tô chấm.
-      for (const ci of textCols) {
-        requests.push({
-          mergeCells: {
-            range: { sheetId, startRowIndex: start, endRowIndex: end, ...col(ci) },
-            mergeType: 'MERGE_ALL',
+          {
+            repeatCell: {
+              range: { sheetId, startRowIndex: row, endRowIndex: row + 1, ...col(ci) },
+              cell: { userEnteredFormat: { horizontalAlignment: 'CENTER' } },
+              fields: 'userEnteredFormat.horizontalAlignment',
+            },
           },
-        });
-      }
+        ]),
+        { mergeCells: { range: { sheetId, startRowIndex: row, endRowIndex: row + 1, ...qrCols }, mergeType: 'MERGE_ALL' } },
+      );
+      if (!matrix) continue;
+
       const size = matrix.length + QR_QUIET * 2;
+      const start = row + 1;
+      const end = start + size;
+      const groupRange = { sheetId, dimension: 'ROWS', startIndex: start, endIndex: end };
       const dark = (r: number, cc: number) => {
         const mr = r - QR_QUIET;
         const mc = cc - QR_QUIET;
@@ -900,8 +886,15 @@ export class GroupCollectionService {
       };
       requests.push(
         {
+          repeatCell: {
+            range: { sheetId, startRowIndex: row, endRowIndex: row + 1, ...qrCols },
+            cell: { userEnteredFormat: { textFormat: { bold: true, foregroundColor: { red: 0.1, green: 0.235, blue: 0.204 } } } },
+            fields: 'userEnteredFormat.textFormat',
+          },
+        },
+        {
           updateDimensionProperties: {
-            range: { sheetId, dimension: 'ROWS', startIndex: start, endIndex: end },
+            range: groupRange,
             properties: { pixelSize: QR_MODULE_PX },
             fields: 'pixelSize',
           },
@@ -909,12 +902,21 @@ export class GroupCollectionService {
         {
           updateCells: {
             start: { sheetId, rowIndex: start, columnIndex: SHEET_COL.qr },
-            rows: Array.from({ length: height }, (_, r) => ({
+            rows: Array.from({ length: size }, (_, r) => ({
               values: Array.from({ length: QR_COLS }, (_, cc) => ({
-                userEnteredFormat: { backgroundColor: r < size && cc < size && dark(r, cc) ? black : white },
+                userEnteredFormat: { backgroundColor: dark(r, cc) ? black : white },
               })),
             })),
             fields: 'userEnteredFormat.backgroundColor',
+          },
+        },
+        { updateBorders: { range: rowsRange(start, end), bottom: line, left: line, right: line } },
+        { addDimensionGroup: { range: groupRange } },
+        {
+          // Giữ mở nếu người đó đang mở dở; còn lại thu gọn.
+          updateDimensionGroup: {
+            dimensionGroup: { range: groupRange, depth: 1, collapsed: !pulled.open.has(e.code) },
+            fields: 'collapsed',
           },
         },
       );
@@ -979,47 +981,22 @@ export class GroupCollectionService {
     this.checkedLegacyTab.add(fileId);
   }
 
-  /**
-   * Mỗi món 2 dòng như hoá đơn: "2× Cacao Kem Muối" rồi dòng nhỏ màu xám "Size S · Có đá · + Trân châu".
-   */
-  private async itemsByParticipant(participantIds: string[]): Promise<Map<string, RichText>> {
+  /** "2× Cacao Kem Muối, 1× Cà Phê Bơ" — chỉ tên món, không kèm tuỳ chọn, để mỗi người gọn một dòng. */
+  private async itemsByParticipant(participantIds: string[]): Promise<Map<string, string>> {
     if (participantIds.length === 0) return new Map();
     const items = await this.prisma.groupOrderParticipantItem.findMany({
       where: { participantId: { in: participantIds } },
-      select: {
-        participantId: true,
-        quantity: true,
-        selectedOptions: true,
-        toppingsJson: true,
-        product: { select: { name: true } },
-      },
+      select: { participantId: true, quantity: true, product: { select: { name: true } } },
     });
-    const out = new Map<string, RichText>();
+    const out = new Map<string, string>();
     for (const it of items) {
-      const opts =
-        it.selectedOptions && typeof it.selectedOptions === 'object' && !Array.isArray(it.selectedOptions)
-          ? Object.values(it.selectedOptions as Record<string, unknown>).map((v) => prettyOption(String(v))).filter(Boolean)
-          : [];
-      const toppings = Array.isArray(it.toppingsJson)
-        ? it.toppingsJson
-            .map((t) => (t && typeof t === 'object' && !Array.isArray(t) ? String((t as { name?: unknown }).name ?? '') : ''))
-            .filter(Boolean)
-            .map((n) => `+ ${n}`)
-        : [];
-      const detail = [...opts, ...toppings].join(' · ');
-      const rich = out.get(it.participantId) ?? { text: '', runs: [] };
-      if (rich.text) rich.text += '\n';
-      rich.runs.push({ startIndex: rich.text.length, format: { foregroundColor: INK, fontSize: 10, bold: false } });
-      rich.text += `${it.quantity}× ${it.product.name.trim()}`;
-      if (detail) {
-        rich.text += '\n';
-        rich.runs.push({ startIndex: rich.text.length, format: { foregroundColor: GRAY, fontSize: 9, bold: false } });
-        rich.text += `    ${detail}`;
-      }
-      out.set(it.participantId, rich);
+      const name = `${it.quantity}× ${it.product.name.trim()}`;
+      const prev = out.get(it.participantId);
+      out.set(it.participantId, prev ? `${prev}, ${name}` : name);
     }
     return out;
   }
+
 
 
   private async createEntry(collectionId: string, participantId: string, name: string, amount: number) {

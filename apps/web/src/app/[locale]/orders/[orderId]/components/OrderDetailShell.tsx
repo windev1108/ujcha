@@ -25,7 +25,12 @@ import { revealTransition, easeOutSmooth } from "@/app/[locale]/(landing)/compon
 import type { OrderDetail, OrderStatus } from "@/services/order/api";
 import { BankTransferQR } from "@/app/[locale]/checkout/components/BankTransferQR";
 import { printReceipt, type ReceiptOrder } from "@/lib/order-receipt";
-import { fetchGroupOrder, type GroupOrderParticipant, type GroupOrderState } from "@/services/group-order/api";
+import {
+  fetchGroupCollection,
+  fetchGroupOrder,
+  type GroupOrderParticipant,
+  type GroupOrderState,
+} from "@/services/group-order/api";
 import { useTranslations, useLocale } from "next-intl";
 import { getDisplayName } from "@/lib/product-name";
 import { formatOptionLabel, normalizeOptionGroups } from "@/lib/product-options";
@@ -513,6 +518,15 @@ export function OrderDetailShell({ paymentCode }: { paymentCode: string }) {
       : null;
     return storedId === hostParticipant.id;
   }, [groupOrder, groupToken, authUser?.id]);
+
+  // Thành viên chỉ thấy mục thu tiền khi chủ nhóm đã mở phòng; chủ nhóm luôn thấy để mở phòng.
+  const { data: collectionView } = useQuery({
+    queryKey: ["group-collection", groupToken],
+    queryFn: () => fetchGroupCollection(groupToken!),
+    enabled: !!groupToken && groupOrder?.paymentMode === "host_pays" && !isGroupOrderHost,
+    staleTime: 30_000,
+  });
+  const showCollectCard = isGroupOrderHost || !!collectionView?.collection;
 
   useEffect(() => {
     if (!order) return;
@@ -1441,7 +1455,7 @@ export function OrderDetailShell({ paymentCode }: { paymentCode: string }) {
 
           {/* ── Phòng thu tiền: chủ trả → thành viên chuyển khoản trả lại chủ nhóm ── */}
           {isGroupOrder && groupOrder?.paymentMode === "host_pays" && groupToken && order.status !== "cancelled" &&
-            groupOrder.participants.some((p) => !p.isHost && p.items.length > 0) && (
+            groupOrder.participants.some((p) => !p.isHost && p.items.length > 0) && showCollectCard && (
             <motion.div
               initial={{ opacity: 0, y: 14 }}
               animate={{ opacity: 1, y: 0 }}

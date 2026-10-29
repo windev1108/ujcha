@@ -131,6 +131,7 @@ describe('GroupCollectionService', () => {
     sheets.replaceValues = jest.fn();
     sheets.batchUpdate = jest.fn();
     sheets.sheetIds = jest.fn().mockResolvedValue([0]);
+    sheets.rowGroups = jest.fn().mockResolvedValue([]);
     sheets.protectedRanges = jest
       .fn()
       .mockResolvedValue([{ protectedRangeId: 7, unprotectedRanges: [{ sheetId: 0, startRowIndex: 6, startColumnIndex: 50, endColumnIndex: 51 }] }]);
@@ -145,7 +146,7 @@ describe('GroupCollectionService', () => {
   // Bố cục cột của sheet: A–D chữ, 45 cột hẹp vẽ QR, rồi nội dung / tick / trạng thái / giờ xác nhận.
   const COL = { qr: 4, content: 49, tick: 50, status: 51, paidAt: 52 };
 
-  it('lists each member with their items, the QR drawn right in their row and a tick box', async () => {
+  it('lists each member on one row with item names only and two tick columns', async () => {
     const { sheets, sync } = withSheet(
       [entry({}), entry({ id: 'e2', participantId: 'm2', name: 'Lan', code: 'UJLANLAN', status: 'paid', paidAmount: new Prisma.Decimal(19_000), paidAt: new Date() })],
       [],
@@ -153,18 +154,22 @@ describe('GroupCollectionService', () => {
     await sync();
     const rows = sheets.replaceValues.mock.calls[0][2] as unknown[][];
     expect(rows[5][0]).toBe('STT');
-    expect(rows[5][COL.qr]).toBe('Mã QR — quét bằng app ngân hàng');
-    expect(rows[5][COL.tick]).toBe('☑ Đã chuyển');
+    expect(rows[5][COL.qr]).toBe('Mã QR');
+    expect(rows[5][COL.tick]).toBe('Tôi đã chuyển');
+    expect(rows[5][COL.status]).toBe('Chủ nhóm đã nhận');
 
-    // Phú còn nợ → khối cao 25 dòng (21 chấm + viền 2 mỗi bên); Lan đã trả → 1 dòng ngay sau.
+    // Phú còn nợ → 1 dòng tên + 25 dòng mã QR (21 chấm + viền 2 mỗi bên); Lan đã trả → chỉ 1 dòng.
     const phu = rows[6];
-    const lan = rows[6 + 25];
-    expect(phu[2]).toBe('2× Cacao Kem Muối\n    Size M · Có đá · + Trân châu');
+    const lan = rows[7 + 25];
+    expect(phu[2]).toBe('2× Cacao Kem Muối');
+    expect(phu[COL.qr]).toBe('◀ Bấm dấu + bên trái để mở QR');
     expect(phu[COL.content]).toBe('UJABCDEF PHU');
     expect(phu[COL.tick]).toBe(false);
-    expect(rows.slice(7, 31).every((r) => r.length === 0)).toBe(true);
+    expect(phu[COL.status]).toBe(false);
+    expect(rows.slice(7, 32).every((r) => r.length === 0)).toBe(true);
     expect(lan[1]).toBe('Lan');
     expect(lan[COL.tick]).toBe(true);
+    expect(lan[COL.status]).toBe(true);
     expect(rows[2]).toEqual([null, 'Đã nhận', 19_000, '1/2 người']);
 
     const reqs = JSON.stringify(sheets.batchUpdate.mock.calls.at(-1)![1]);
@@ -192,20 +197,52 @@ describe('GroupCollectionService', () => {
     ]);
   });
 
-  it('paints the QR in the narrow QR columns of the member row', async () => {
+  it('paints the QR under the member row inside a collapsed row group', async () => {
     const { sheets, sync } = withSheet([entry({})], []);
     await sync();
     const reqs = sheets.batchUpdate.mock.calls.at(-1)![1] as Array<{
       updateCells?: { start: { rowIndex: number; columnIndex: number }; rows: Array<{ values: Array<{ userEnteredFormat: { backgroundColor: { red: number } } }> }> };
+      addDimensionGroup?: { range: { startIndex: number; endIndex: number } };
+      updateDimensionGroup?: { dimensionGroup: { collapsed: boolean } };
     }>;
     const grid = reqs.find((r) => r.updateCells?.start.columnIndex === COL.qr)!.updateCells!;
-    expect(grid.start.rowIndex).toBe(6);
+    expect(grid.start.rowIndex).toBe(7);
+    expect(reqs.find((r) => r.addDimensionGroup)!.addDimensionGroup!.range).toMatchObject({ startIndex: 7, endIndex: 32 });
+    expect(reqs.find((r) => r.updateDimensionGroup)!.updateDimensionGroup!.dimensionGroup.collapsed).toBe(true);
     expect(grid.rows).toHaveLength(25);
     expect(grid.rows[0].values).toHaveLength(45);
     const isDark = (r: number, c: number) => grid.rows[r].values[c].userEnteredFormat.backgroundColor.red === 0;
     expect(isDark(0, 0)).toBe(false); // viền trắng
     expect(isDark(2, 2)).toBe(true); // module (0,0) của ma trận giả là đen
     expect(isDark(2, 3)).toBe(false);
+  });
+
+  it('keeps a QR open while its owner is scanning, and collapses it after a few minutes', async () => {
+    const { sheets, sync, service, prisma } = withSheet([entry({})], [sheetRow('Phú', 'UJABCDEF', false, { [COL.content]: 'UJABCDEF PHU' })]);
+    sheets.rowGroups.mockResolvedValue([{ range: { startIndex: 7, endIndex: 32 }, collapsed: false }]);
+    await sync();
+    const reqs = sheets.batchUpdate.mock.calls.at(-1)![1] as Array<Record<string, { dimensionGroup?: { collapsed: boolean } }>>;
+    expect(reqs[0]).toEqual({ deleteDimensionGroup: { range: { sheetId: 0, dimension: 'ROWS', startIndex: 7, endIndex: 32 } } });
+    expect(reqs.find((r) => r.updateDimensionGroup)!.updateDimensionGroup.dimensionGroup!.collapsed).toBe(false);
+
+    const c = await prisma.groupCollection.findUnique();
+    const collapse = (service as unknown as {
+      collapseStaleQr: (c: unknown, open: Map<string, unknown>, now: number) => Promise<void>;
+    }).collapseStaleQr.bind(service);
+    const open = new Map([['UJABCDEF', { range: { startIndex: 7, endIndex: 32 } }]]);
+    sheets.batchUpdate.mockClear();
+    await collapse(c, open, 0);
+    await collapse(c, open, 2 * 60 * 1000);
+    expect(sheets.batchUpdate).not.toHaveBeenCalled();
+    await collapse(c, open, 3 * 60 * 1000);
+    expect(sheets.batchUpdate.mock.calls[0][1]).toEqual([
+      {
+        updateDimensionGroup: {
+          dimensionGroup: { range: { sheetId: 0, dimension: 'ROWS', startIndex: 7, endIndex: 32 }, depth: 1, collapsed: true },
+          fields: 'collapsed',
+        },
+      },
+    ]);
   });
 
   /** Một dòng đầu khối của một người, đúng như server đã ghi. */
@@ -217,7 +254,7 @@ describe('GroupCollectionService', () => {
     row[3] = 19_000;
     row[COL.content] = `${code} ${name.toUpperCase()}`;
     row[COL.tick] = tick;
-    row[COL.status] = '';
+    row[COL.status] = false;
     for (const [i, v] of Object.entries(over)) row[Number(i)] = v;
     return row;
   };
