@@ -318,6 +318,37 @@ export class GroupCollectionService {
     return this.broadcast(token);
   }
 
+  /**
+   * Chủ nhóm xoá phòng thu tiền: bảng Google Sheet vào thùng rác Drive (link công khai có số tài
+   * khoản, không để lại), rồi xoá phòng cùng các khoản thu. Muốn thu lại thì mở phòng mới.
+   */
+  async remove(token: string, sessionToken: string) {
+    const { go, participant } = await this.groupOrders.resolveParticipant(token, sessionToken);
+    if (!participant.isHost) {
+      throw new ForbiddenException({
+        code: 'GROUP_COLLECTION_HOST_ONLY',
+        message: 'Chỉ chủ nhóm mới xoá được phòng thu tiền.',
+      });
+    }
+    const collection = await this.prisma.groupCollection.findUnique({
+      where: { groupOrderId: go.id },
+      select: { id: true, sheetId: true, entries: { select: { code: true } } },
+    });
+    if (!collection) return this.broadcast(token);
+
+    const pending = this.pendingSync.get(token);
+    if (pending) {
+      clearTimeout(pending);
+      this.pendingSync.delete(token);
+    }
+    // Xoá bảng trước: lỗi thì dừng để chủ nhóm thử lại, không để sót bảng công khai không ai quản lý.
+    if (collection.sheetId) await this.sheets.trash(collection.sheetId);
+    await this.prisma.groupCollection.delete({ where: { id: collection.id } });
+    for (const e of collection.entries) this.qrOpenSince.delete(e.code);
+    this.checkedLegacyTab.delete(collection.sheetId ?? '');
+    return this.broadcast(token);
+  }
+
   /** Chủ nhóm tạo lại bảng (nếu lần tự tạo lỗi) hoặc bật/tắt cột mã QR. */
   async publishSheet(token: string, sessionToken: string, withQr: boolean) {
     const { participant } = await this.groupOrders.resolveParticipant(token, sessionToken);

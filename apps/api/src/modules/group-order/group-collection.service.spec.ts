@@ -300,6 +300,42 @@ describe('GroupCollectionService', () => {
     expect((await pull([sheetRow('Phu', 'UJABCDEF', false), ['', 'Kẻ lạ']])).tampered).toBe(true);
     expect((await pull([])).tampered).toBe(true);
   });
+  describe('delete room', () => {
+    function withRoom(sheetId: string | null) {
+      const ctx = setup([], []);
+      ctx.prisma.groupCollection.findUnique.mockResolvedValue({ id: 'c1', sheetId, entries: [{ code: 'UJABCDEF' }] });
+      (ctx.prisma.groupCollection as Record<string, jest.Mock>).delete = jest.fn();
+      const sheets = (ctx.service as unknown as { sheets: Record<string, jest.Mock> }).sheets;
+      sheets.trash = jest.fn();
+      jest.spyOn(ctx.service, 'get').mockResolvedValue({ canOpen: true, sheetsEnabled: true, collection: null } as never);
+      return { ...ctx, sheets };
+    }
+
+    it('trashes the shared sheet, then deletes the room and its entries', async () => {
+      const { service, groupOrders, prisma, sheets } = withRoom('sheet-1');
+      groupOrders.resolveParticipant.mockResolvedValue({ go: GO, participant: { isHost: true } });
+      const view = await service.remove('tok', 'host-session');
+      expect(sheets.trash).toHaveBeenCalledWith('sheet-1');
+      expect((prisma.groupCollection as Record<string, jest.Mock>).delete).toHaveBeenCalledWith({ where: { id: 'c1' } });
+      expect(view.collection).toBeNull();
+    });
+
+    it('keeps the room when the sheet cannot be deleted, so the host can retry', async () => {
+      const { service, groupOrders, prisma, sheets } = withRoom('sheet-1');
+      groupOrders.resolveParticipant.mockResolvedValue({ go: GO, participant: { isHost: true } });
+      sheets.trash.mockRejectedValue(new Error('Google down'));
+      await expect(service.remove('tok', 'host-session')).rejects.toThrow('Google down');
+      expect((prisma.groupCollection as Record<string, jest.Mock>).delete).not.toHaveBeenCalled();
+    });
+
+    it('lets only the host delete the room', async () => {
+      const { service, groupOrders, prisma } = withRoom(null);
+      groupOrders.resolveParticipant.mockResolvedValue({ go: GO, participant: { isHost: false } });
+      await expect(service.remove('tok', 'member-session')).rejects.toBeInstanceOf(ForbiddenException);
+      expect((prisma.groupCollection as Record<string, jest.Mock>).delete).not.toHaveBeenCalled();
+    });
+  });
+
   describe('sheet cleanup', () => {
     const NOW = new Date('2026-11-10T03:00:00.000Z');
     const daysAgo = (n: number) => new Date(NOW.getTime() - n * 24 * 60 * 60 * 1000);

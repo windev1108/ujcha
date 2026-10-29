@@ -19,6 +19,7 @@ import {
   Loader2,
   QrCode,
   Share2,
+  Trash2,
   Undo2,
   Wallet,
 } from "lucide-react";
@@ -31,6 +32,7 @@ import { VN_BANKS, bankLabel, buildTransferQrUrl } from "@/lib/banks";
 import {
   claimGroupCollectionEntry,
   confirmGroupCollectionEntry,
+  deleteGroupCollection,
   downloadGroupCollectionXlsx,
   fetchGroupCollection,
   fetchGroupOrder,
@@ -283,10 +285,73 @@ export function CollectRoomShell({ token }: { token: string }) {
                 void run(id, () => confirmGroupCollectionEntry(token, sessionToken, id, paid));
               }}
             />
+
+            {isHost && (
+              <DeleteRoomCard
+                hasSheet={!!collection.sheetUrl}
+                busy={busyId === "delete"}
+                onDelete={() => {
+                  if (!sessionToken) return;
+                  void run("delete", () => deleteGroupCollection(token, sessionToken)).then(() => {
+                    setSelectedId(null);
+                    setEditingBank(false);
+                  });
+                }}
+              />
+            )}
           </>
         )}
       </div>
     </div>
+  );
+}
+
+function DeleteRoomCard({ hasSheet, busy, onDelete }: { hasSheet: boolean; busy: boolean; onDelete: () => void }) {
+  const t = useTranslations();
+  const [confirming, setConfirming] = useState(false);
+
+  if (!confirming) {
+    return (
+      <button
+        type="button"
+        onClick={() => setConfirming(true)}
+        className="inline-flex h-11 items-center justify-center gap-1.5 self-center rounded-full px-5 text-sm font-semibold text-[#c45c5c] hover:bg-red-50"
+      >
+        <Trash2 className="size-4" />
+        {t("collect_delete_room")}
+      </button>
+    );
+  }
+  return (
+    <motion.div
+      initial={{ opacity: 0, y: 14 }}
+      animate={{ opacity: 1, y: 0 }}
+      className="rounded-3xl border border-red-200 bg-red-50/60 p-5 sm:p-6"
+    >
+      <p className="text-base font-semibold text-foreground">{t("collect_delete_confirm_title")}</p>
+      <p className="mt-1 text-sm text-foreground/65">
+        {hasSheet ? t("collect_delete_confirm_desc_sheet") : t("collect_delete_confirm_desc")}
+      </p>
+      <div className="mt-4 flex gap-2">
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => setConfirming(false)}
+          className="h-11 flex-1 rounded-full border border-black/16 bg-white px-6 text-[15px] font-semibold text-foreground hover:bg-black/4 disabled:opacity-60"
+        >
+          {t("cancel")}
+        </button>
+        <button
+          type="button"
+          disabled={busy}
+          onClick={onDelete}
+          className="inline-flex h-11 flex-1 items-center justify-center gap-2 rounded-full bg-[#c45c5c] px-6 text-[15px] font-semibold text-white hover:opacity-90 disabled:opacity-60"
+        >
+          {busy ? <Loader2 className="size-4 animate-spin" /> : <Trash2 className="size-4" />}
+          {t("collect_delete_confirm_btn")}
+        </button>
+      </div>
+    </motion.div>
   );
 }
 

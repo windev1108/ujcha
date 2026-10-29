@@ -391,6 +391,12 @@ export async function confirmGroupCollectionEntry(
   return data
 }
 
+/** Chủ nhóm xoá phòng thu tiền — bảng Google Sheet đi kèm cũng bị xoá. */
+export async function deleteGroupCollection(token: string, sessionToken: string): Promise<GroupCollectionView> {
+  const { data } = await api.post<GroupCollectionView>(`/group-orders/${token}/collection/delete`, { sessionToken })
+  return data
+}
+
 export async function publishGroupCollectionSheet(
   token: string,
   sessionToken: string,

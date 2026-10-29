@@ -293,6 +293,13 @@ export class GroupOrderController {
     return this.collections.confirm(token, dto.sessionToken, entryId, dto.paid);
   }
 
+  /** Chủ nhóm xoá phòng thu tiền — bảng Google Sheet đi kèm cũng bị xoá. */
+  @Post(':token/collection/delete')
+  @HttpCode(200)
+  deleteCollection(@Param('token') token: string, @Body() dto: SessionActionDto) {
+    return this.collections.remove(token, dto.sessionToken);
+  }
+
   @Post(':token/collection/sheet')
   @HttpCode(200)
   publishCollectionSheet(
