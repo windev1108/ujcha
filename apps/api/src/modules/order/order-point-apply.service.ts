@@ -11,6 +11,7 @@ import {
 } from '@prisma/client';
 import { PointPolicyService } from '../point/point-policy.service';
 import { PointService } from '../point/point.service';
+import { isGroupPromoOrder } from '../group-promo/group-promo.orders';
 import { PrismaService } from '../prisma/prisma.service';
 
 export type OrderPointComputation = {
@@ -261,6 +262,12 @@ export class OrderPointApplyService {
       throw new BadRequestException({
         message: 'Điểm đã được trừ cho đơn này.',
         code: 'ORDER_POINT_ALREADY_CONSUMED',
+      });
+    }
+    if (await isGroupPromoOrder(this.prisma, order.id)) {
+      throw new BadRequestException({
+        message: 'Đơn nhóm không áp dụng dùng điểm UjCha.',
+        code: 'GROUP_ORDER_POINTS_NOT_ALLOWED',
       });
     }
     return order;

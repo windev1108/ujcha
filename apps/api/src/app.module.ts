@@ -26,6 +26,7 @@ import { ReferralModule } from './modules/referral/referral.module';
 import { ShippingModule } from './modules/shipping/shipping.module';
 import { ScheduleModule } from '@nestjs/schedule';
 import { GroupOrderModule } from './modules/group-order/group-order.module';
+import { GroupPromoModule } from './modules/group-promo/group-promo.module';
 import { RedisModule } from './modules/redis/redis.module';
 import { ShipperAuthModule } from './modules/shipper-auth/shipper-auth.module';
 import { ShipperModule } from './modules/shipper/shipper.module';
@@ -75,6 +76,7 @@ import { PricingModule } from './modules/pricing/pricing.module';
     ReferralModule,
     ShippingModule,
     GroupOrderModule,
+    GroupPromoModule,
     ShipperAuthModule,
     ShipperModule,
     TrackingModule,

@@ -7,6 +7,7 @@ import {
 } from '@prisma/client';
 import { NotificationService } from '../notification/notification.service';
 import { PointService } from '../point/point.service';
+import { isGroupPromoOrder } from '../group-promo/group-promo.orders';
 import { PrismaService } from '../prisma/prisma.service';
 
 export type ReferralProcessResult =
@@ -29,6 +30,9 @@ export class ReferralRewardProcessingService {
     const order = await this.prisma.order.findUnique({ where: { id: orderId } });
     if (!order || order.status !== OrderStatus.completed) {
       return { status: 'skipped', reason: 'order_not_completed' };
+    }
+    if (await isGroupPromoOrder(this.prisma, orderId)) {
+      return { status: 'skipped', reason: 'group_order_no_points' };
     }
 
     const cfg = await this.prisma.referralProgramConfig.findFirst({

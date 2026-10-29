@@ -688,7 +688,6 @@ export class AdminOrderService {
     } catch (err) {
       this.logger.error(err);
     }
-
     const allUserIds = await this.resolveOrderUserIds(orderId, ownerId);
     if (allUserIds.length === 0) return;
 

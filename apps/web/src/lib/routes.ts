@@ -28,6 +28,7 @@ export const ROUTES = {
   GROUP_ORDERS: "/group-order",
   GROUP_ORDER: (token: string) => `/group-order/${token}`,
   GROUP_ORDER_SESSIONS: "/group-order/sessions",
+  GROUP_ORDER_COLLECT: (token: string) => `/group-order/${token}/collect`,
   BLOG: "/blog",
   BLOG_POST: (slug: string) => `/blog/${slug}`,
 } as const;

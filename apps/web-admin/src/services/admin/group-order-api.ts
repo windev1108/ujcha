@@ -1,26 +1,64 @@
 import { api } from "@/config/server";
 
+export type GroupDiscountType = "percent" | "fixed";
+
 export interface GroupDiscountTier {
+  /** Bậc mới chưa lưu không có id — backend tự cấp. */
+  id?: string;
+  label: string | null;
   minParticipants: number;
-  discountPercent: number;
+  minSubtotal: number;
+  discountType: GroupDiscountType;
+  discountValue: number;
+  /** 0 = không giới hạn. */
+  maxDiscountAmount: number;
+  isEnabled: boolean;
+  startsAt: string | null;
+  endsAt: string | null;
+}
+
+export interface GroupHostRewardConfig {
+  isEnabled: boolean;
+  minParticipants: number;
+  minSubtotal: number;
+  /** 0 = không giới hạn. */
+  maxRetailPrice: number;
+  eligibleProductIds: string[];
+  eligibleCategoryIds: string[];
+  /** 0 = không hết hạn. */
+  /** 0 = không giới hạn. */
+  maxRewardsPerHostPer30Days: number;
+  startsAt: string | null;
+  endsAt: string | null;
+}
+
+export interface GroupPromoPolicy {
+  minParticipantSubtotal: number;
+  maxDiscountAmount: number;
+  maxDiscountPercent: number;
 }
 
 export interface GroupOrderConfig {
   id: string;
   isEnabled: boolean;
   expiryMinutes: number;
-  discountTiers: GroupDiscountTier[];
   limitParticipants: number;
+  discountTiers: GroupDiscountTier[];
+  hostReward: GroupHostRewardConfig;
+  policy: GroupPromoPolicy;
+  updatedAt: string | null;
 }
+
+export type UpdateGroupOrderConfigBody = Partial<
+  Pick<GroupOrderConfig, "isEnabled" | "expiryMinutes" | "limitParticipants" | "discountTiers" | "hostReward" | "policy">
+>;
 
 export async function fetchGroupOrderConfig(): Promise<GroupOrderConfig> {
   const { data } = await api.get<GroupOrderConfig>("/admin/group-orders/config");
   return data;
 }
 
-export async function updateGroupOrderConfig(
-  body: Partial<Pick<GroupOrderConfig, "isEnabled" | "expiryMinutes" | "discountTiers" | "limitParticipants">>,
-): Promise<GroupOrderConfig> {
+export async function updateGroupOrderConfig(body: UpdateGroupOrderConfigBody): Promise<GroupOrderConfig> {
   const { data } = await api.put<GroupOrderConfig>("/admin/group-orders/config", body);
   return data;
 }

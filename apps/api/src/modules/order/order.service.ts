@@ -15,6 +15,7 @@ import {
   PointTransactionType,
   Prisma,
 } from '@prisma/client';
+import { revokeGroupHostRewardForOrderTx } from '../group-promo/group-promo.orders';
 import { PointOrderRewardService } from '../point/point-order-reward.service';
 import { PointService } from '../point/point.service';
 import { PrismaService } from '../prisma/prisma.service';
@@ -1356,6 +1357,9 @@ export class OrderService {
         data: { pointsReserved: 0, pointsConsumed: 0 },
       });
     }
+
+    // Mọi đường hủy đơn đều đi qua đây — gom luôn việc thu hồi ly thưởng chủ nhóm.
+    await revokeGroupHostRewardForOrderTx(tx, orderId);
   }
 
   async computePointsDiscount(

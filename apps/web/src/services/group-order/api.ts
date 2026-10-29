@@ -28,11 +28,15 @@ export interface GroupOrderParticipant {
   paymentQrToken: string | null
   paidAt: string | null
   joinedAt: string
-  pointsToUse: number
-  pointDiscountAmount: number
-  pointsReserved: number
   amountDue: number | null;
+  /** Tất cả số tiền do backend tính — UI chỉ hiển thị. */
   subtotal: number
+  /** Chỉ host: giá trị ly thưởng 0đ trừ vào phần món của host. */
+  hostRewardShare: number
+  groupDiscountShare: number
+  shippingShare: number
+  contribution: number
+  isEligible: boolean
   items: GroupOrderItem[]
 }
 
@@ -46,7 +50,8 @@ export interface GroupOrderState {
   type: 'delivery' | 'pickup' | 'table'
   shippingFee: number
   shippingFeeMode: 'split' | 'host_pays'
-  pointsToUse: number;
+  /** Chủ trả: true = giảm giá nhóm chia vào phần từng thành viên. Split luôn true. */
+  shareDiscount: boolean
   note: string | null
   expiresAt: string
   createdAt: string
@@ -54,20 +59,73 @@ export interface GroupOrderState {
   table: { id: string; name: string; area: string } | null
   orderId: string | null
   order: { id: string; paymentCode: string; status: string } | null
+  pricing: GroupPricing
+  /** true khi đơn đã chốt — bảng giá đã lưu, không đổi nữa. */
+  pricingFinal: boolean
   participants: GroupOrderParticipant[]
 }
 
+export type GroupDiscountType = 'percent' | 'fixed'
+
 export interface GroupDiscountTier {
+  id: string
+  label: string | null
   minParticipants: number
-  discountPercent: number
+  minSubtotal: number
+  discountType: GroupDiscountType
+  discountValue: number
+  maxDiscountAmount: number
+}
+
+export interface GroupPricing {
+  eligibleParticipantCount: number
+  itemsSubtotal: number
+  groupDiscount: number
+  hostRewardDiscount: number
+  discountShared: boolean
+  shippingFee: number
+  finalAmount: number
+  appliedTier: Omit<GroupDiscountTier, 'maxDiscountAmount'> | null
+  nextTier: {
+    tierId: string
+    discountType: GroupDiscountType
+    discountValue: number
+    missingParticipants: number
+    missingSubtotal: number
+  } | null
+  hostReward: {
+    enabled: boolean
+    eligible: boolean
+    minParticipants: number
+    minSubtotal: number
+    missingParticipants: number
+    missingSubtotal: number
+    maxRetailPrice: number
+    limitReached: boolean
+    /** Ly của host đang được tính 0đ trong đơn này. */
+    applied: boolean
+    amount: number
+    itemId: string | null
+    productId: string | null
+  }
+  participants: Array<{
+    participantId: string
+    isHost: boolean
+    isEligible: boolean
+    itemsSubtotal: number
+    hostRewardShare: number
+    groupDiscountShare: number
+    shippingShare: number
+    contribution: number
+  }>
 }
 
 export interface GroupOrderConfig {
-  id: string
   isEnabled: boolean
   expiryMinutes: number
-  discountTiers: GroupDiscountTier[]
   limitParticipants: number
+  discountTiers: GroupDiscountTier[]
+  hostReward: { isEnabled: boolean; minParticipants: number; minSubtotal: number; maxRetailPrice: number }
 }
 
 export async function createGroupOrder(payload: {
@@ -140,9 +198,8 @@ export async function markGroupOrderReady(
 export async function lockGroupOrder(
   token: string,
   sessionToken: string,
-  pointsToUse?: number
 ): Promise<GroupOrderState> {
-  const { data } = await api.post<GroupOrderState>(`/group-orders/${token}/lock`, { sessionToken, pointsToUse })
+  const { data } = await api.post<GroupOrderState>(`/group-orders/${token}/lock`, { sessionToken })
   return data
 }
 
@@ -248,9 +305,8 @@ export async function setGroupOrderFulfillment(
 export async function checkoutSplitCash(
   token: string,
   sessionToken: string,
-  pointsToUse?: number
 ): Promise<{ groupOrder: GroupOrderState; order: unknown }> {
-  const { data } = await api.post(`/group-orders/${token}/checkout-split-cash`, { sessionToken, pointsToUse })
+  const { data } = await api.post(`/group-orders/${token}/checkout-split-cash`, { sessionToken })
   return data
 }
 
@@ -259,9 +315,121 @@ export async function fetchGroupOrderConfig(): Promise<GroupOrderConfig> {
   return data
 }
 
-export async function setParticipantPoints(
-  token: string, sessionToken: string, pointsToUse: number,
+export async function setGroupDiscountSharing(
+  token: string,
+  sessionToken: string,
+  enabled: boolean,
 ): Promise<GroupOrderState> {
-  const { data } = await api.patch(`/group-orders/${token}/points`, { sessionToken, pointsToUse });
-  return data;
+  const { data } = await api.post<GroupOrderState>(`/group-orders/${token}/discount-sharing`, {
+    sessionToken,
+    enabled,
+  })
+  return data
+}
+
+// ── Phòng thu tiền (chủ trả) ─────────────────────────────────────────────────
+
+export type GroupCollectionEntryStatus = 'pending' | 'claimed' | 'paid'
+
+export interface GroupCollectionEntry {
+  id: string
+  participantId: string
+  name: string
+  amount: number
+  code: string
+  /** Nội dung chuyển khoản không dấu — đã gắn sẵn vào QR. */
+  transferContent: string
+  status: GroupCollectionEntryStatus
+  claimedAt: string | null
+  paidAt: string | null
+}
+
+export interface GroupCollection {
+  id: string
+  bankCode: string
+  accountNumber: string
+  accountName: string
+  orderPaymentCode: string | null
+  shareDiscount: boolean
+  totalAmount: number
+  collectedAmount: number
+  paidCount: number
+  entries: GroupCollectionEntry[]
+  /** Google Sheet chỉ-xem để gửi cả nhóm; null khi chưa tạo. */
+  sheetUrl: string | null
+  sheetWithQr: boolean
+  /** Bảng đã được dọn khỏi Drive (thu xong / quá hạn / đơn huỷ); null khi chưa. */
+  sheetDeletedAt: string | null
+  updatedAt: string
+}
+
+export interface GroupCollectionView {
+  canOpen: boolean
+  /** Quán đã cấu hình Google Sheets — ẩn nút khi chưa. */
+  sheetsEnabled: boolean
+  collection: GroupCollection | null
+}
+
+export async function fetchGroupCollection(token: string): Promise<GroupCollectionView> {
+  const { data } = await api.get<GroupCollectionView>(`/group-orders/${token}/collection`)
+  return data
+}
+
+export async function openGroupCollection(
+  token: string,
+  sessionToken: string,
+  payload: { bankCode: string; accountNumber: string },
+): Promise<GroupCollectionView> {
+  const { data } = await api.post<GroupCollectionView>(`/group-orders/${token}/collection`, {
+    sessionToken,
+    ...payload,
+  })
+  return data
+}
+
+export async function claimGroupCollectionEntry(token: string, entryId: string): Promise<GroupCollectionView> {
+  const { data } = await api.post<GroupCollectionView>(
+    `/group-orders/${token}/collection/entries/${entryId}/claim`,
+  )
+  return data
+}
+
+export async function confirmGroupCollectionEntry(
+  token: string,
+  sessionToken: string,
+  entryId: string,
+  paid: boolean,
+): Promise<GroupCollectionView> {
+  const { data } = await api.post<GroupCollectionView>(
+    `/group-orders/${token}/collection/entries/${entryId}/confirm`,
+    { sessionToken, paid },
+  )
+  return data
+}
+
+export async function publishGroupCollectionSheet(
+  token: string,
+  sessionToken: string,
+  withQr: boolean,
+): Promise<GroupCollectionView> {
+  const { data } = await api.post<GroupCollectionView>(`/group-orders/${token}/collection/sheet`, {
+    sessionToken,
+    withQr,
+  })
+  return data
+}
+
+export async function downloadGroupCollectionXlsx(token: string, sessionToken: string): Promise<Blob> {
+  const { data } = await api.get<Blob>(`/group-orders/${token}/collection/export`, {
+    params: { sessionToken },
+    responseType: 'blob',
+  })
+  return data
+}
+
+export async function fetchMyPayoutProfile(): Promise<{ bankCode: string; accountNumber: string } | null> {
+  const { data } = await api.get<{ bankCode: string; accountNumber: string } | null>(
+    '/group-orders/me/payout-profile',
+  )
+  return data || null
 }

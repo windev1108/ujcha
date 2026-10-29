@@ -6,6 +6,8 @@ import { NotificationModule } from '../notification/notification.module';
 import { GroupOrderController } from './group-order.controller';
 import { GroupOrderGateway } from './group-order.gateway';
 import { GroupOrderService } from './group-order.service';
+import { GroupCollectionService } from './group-collection.service';
+import { GoogleSheetsClient } from './google-sheets.client';
 import { MailService } from '../mail/mail.service';
 import { StoreModule } from '../store/store.module';
 import { OrderService } from '../order/order.service';
@@ -31,6 +33,8 @@ import { UploadModule } from '../upload/upload.module';
   controllers: [GroupOrderController],
   providers: [
     GroupOrderService,
+    GroupCollectionService,
+    GoogleSheetsClient,
     GroupOrderGateway,
     MailService,
     OrderService,

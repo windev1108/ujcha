@@ -78,6 +78,7 @@ services:
       - api
     networks:
       - ujcha-internal
+      - edge
 
   adminer:
     image: adminer:latest
@@ -100,6 +101,9 @@ services:
 networks:
   ujcha-internal:
     driver: bridge
+  edge:
+    external: true
+    name: edge
 
 volumes:
   ujcha_pgdata:

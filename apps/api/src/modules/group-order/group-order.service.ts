@@ -40,9 +40,56 @@ import {
 } from '../order/order.service';
 import { PointService } from '../point/point.service';
 import { ChatService } from '../chat/chat.service';
+import {
+  GroupPromoConfigService,
+  type UpdateGroupOrderSettingsInput,
+} from '../group-promo/group-promo-config.service';
+import {
+  applyDiscountSharing,
+  computeGroupPricing,
+} from '../group-promo/group-promo.pricing';
+import type {
+  GroupPricing,
+  GroupPromoConfig,
+  HostRewardCandidate,
+} from '../group-promo/group-promo.types';
+import { participantItemsSubtotal } from '../group-promo/group-promo.orders';
+import {
+  isRewardEligibleProduct,
+  resolveStandardDrinkOptions,
+} from '../group-promo/group-reward-drink';
 
-const GROUP_ORDER_CONFIG_KEY = 'ujcha:group-order:config';
-const GROUP_ORDER_CONFIG_TTL = 60; // 60 seconds
+const DAY_MS = 24 * 60 * 60 * 1000;
+const HOST_REWARD_NOTE = '[Ly thưởng chủ nhóm 0đ]';
+
+type PricingGroupInput = {
+  id: string;
+  hostUserId: string;
+  paymentMode: string;
+  shareDiscount: boolean;
+  participants: Array<{
+    id: string;
+    isHost: boolean;
+    joinedAt: Date;
+    items: Array<{
+      id: string;
+      productId: string;
+      unitPrice: Prisma.Decimal;
+      quantity: number;
+      selectedOptions: Prisma.JsonValue;
+      toppingsJson: Prisma.JsonValue;
+    }>;
+  }>;
+  orderId: string | null;
+  promoConfigSnapshot: Prisma.JsonValue | null;
+  shippingFee: Prisma.Decimal | number;
+  shippingFeeMode: string;
+};
+
+/** Split: mỗi người tự trả phần mình nên giảm giá luôn được chia. */
+function isDiscountShared(go: { paymentMode: string; shareDiscount: boolean }) {
+  return go.paymentMode === 'split' || go.shareDiscount;
+}
 
 function generateShortToken(): string {
   return randomBytes(9).toString('base64url').slice(0, 12);
@@ -63,6 +110,9 @@ interface SetFulfillmentInput {
 type GroupOrderFull = Prisma.GroupOrderGetPayload<{
   include: ReturnType<GroupOrderService['fullInclude']>;
 }>;
+type GroupOrderWithItems = Prisma.GroupOrderGetPayload<{
+  include: { participants: { include: { items: true } } };
+}>;
 @Injectable()
 export class GroupOrderService {
   private readonly logger = new Logger(GroupOrderService.name);
@@ -77,6 +127,7 @@ export class GroupOrderService {
     private readonly orderService: OrderService,
     private readonly pointService: PointService,
     private readonly chatService: ChatService,
+    private readonly promoConfig: GroupPromoConfigService,
   ) { }
 
   private fullInclude() {
@@ -103,40 +154,155 @@ export class GroupOrderService {
       },
       address: { select: { id: true, fullAddress: true } },
       table: { select: { id: true, name: true, area: true } },
-      order: { select: { id: true, paymentCode: true, status: true } },
+      order: {
+        select: { id: true, paymentCode: true, status: true, discountAmount: true },
+      },
     } satisfies Prisma.GroupOrderInclude;
   }
 
-  private serialize(go: GroupOrderFull) {
+  /**
+   * Giá do backend tính là nguồn sự thật cho UI. Nhóm đang thu thập món dùng cấu hình
+   * hiện hành (admin sửa là thấy ngay); cấu hình chỉ được chốt vào snapshot khi tạo đơn,
+   * và từ đó đơn dùng bảng giá đã lưu để lịch sử không đổi.
+   */
+  private async computePricing(
+    go: PricingGroupInput,
+    config?: GroupPromoConfig,
+    fixedGroupDiscount?: number,
+  ): Promise<GroupPricing> {
+    const cfg =
+      config ??
+      (go.orderId
+        ? await this.promoConfig.resolveForGroup(go.promoConfigSnapshot)
+        : await this.promoConfig.getLivePromoConfig());
+    const reward =
+      fixedGroupDiscount === undefined
+        ? await this.hostRewardInputs(go, cfg)
+        : { candidates: [], limitReached: false };
+    return computeGroupPricing({
+      participants: go.participants.map((p) => ({
+        id: p.id,
+        isHost: p.isHost,
+        joinedAt: p.joinedAt.toISOString(),
+        subtotal: participantItemsSubtotal(p.items),
+      })),
+      config: cfg,
+      shippingFee: Number(go.shippingFee ?? 0),
+      shippingFeeMode: go.shippingFeeMode,
+      now: new Date(),
+      shareDiscount: isDiscountShared(go),
+      hostRewardCandidates: reward.candidates,
+      hostRewardLimitReached: reward.limitReached,
+      fixedGroupDiscount,
+    });
+  }
+
+  /**
+   * Các món của host đủ làm ly thưởng: thuộc danh sách admin chọn và giá niêm yết size
+   * tiêu chuẩn ≤ trần. Giá trị miễn phí = giá 1 ly tiêu chuẩn; phần upsize và topping
+   * host chọn thêm vẫn tính tiền.
+   */
+  private async hostRewardInputs(
+    go: PricingGroupInput,
+    cfg: GroupPromoConfig,
+  ): Promise<{ candidates: HostRewardCandidate[]; limitReached: boolean }> {
+    const rc = cfg.hostReward;
+    const items = go.participants.find((p) => p.isHost)?.items ?? [];
+    if (!rc.isEnabled || items.length === 0) {
+      return { candidates: [], limitReached: false };
+    }
+    const products = await this.prisma.product.findMany({
+      where: { id: { in: [...new Set(items.map((i) => i.productId))] } },
+      select: {
+        id: true,
+        categoryId: true,
+        isAvailable: true,
+        isSoldOut: true,
+        price: true,
+        pricingMode: true,
+        autoPrice: true,
+        optionGroups: true,
+      },
+    });
+    const byId = new Map(products.map((p) => [p.id, p]));
+    const rules = {
+      eligibleProductIds: rc.eligibleProductIds,
+      eligibleCategoryIds: rc.eligibleCategoryIds,
+      maxRetailPrice: rc.maxRetailPrice,
+    };
+    const candidates: HostRewardCandidate[] = [];
+    for (const item of items) {
+      const p = byId.get(item.productId);
+      if (!p) continue;
+      try {
+        const standard = resolveStandardDrinkOptions(p.optionGroups, undefined).surcharge;
+        const retailPrice = Number(effectiveBasePrice(p)) + standard;
+        if (!isRewardEligibleProduct({ ...p, retailPrice }, rules)) continue;
+        const selected = Number(
+          validateOptionsAndSurcharge(
+            p.optionGroups,
+            item.selectedOptions as Record<string, string> | undefined,
+          ).surcharge,
+        );
+        candidates.push({
+          itemId: item.id,
+          productId: item.productId,
+          standardUnitPrice: Number(item.unitPrice) - selected + standard,
+        });
+      } catch {
+        // Tuỳ chọn sản phẩm đã đổi sau khi thêm món → món này không làm ly thưởng được.
+      }
+    }
+
+    let limitReached = false;
+    if (candidates.length > 0 && rc.maxRewardsPerHostPer30Days > 0) {
+      const recent = await this.prisma.groupHostReward.count({
+        where: {
+          userId: go.hostUserId,
+          groupOrderId: { not: go.id },
+          status: { not: 'revoked' },
+          createdAt: { gte: new Date(Date.now() - 30 * DAY_MS) },
+        },
+      });
+      limitReached = recent >= rc.maxRewardsPerHostPer30Days;
+    }
+    return { candidates, limitReached };
+  }
+
+  private async serialize(go: GroupOrderFull) {
+    const snapshot = go.pricingSnapshot as unknown as GroupPricing | null;
+    const pricing = snapshot
+      ? applyDiscountSharing(snapshot, isDiscountShared(go))
+      : await this.computePricing(
+          go,
+          undefined,
+          go.order ? Number(go.order.discountAmount) : undefined,
+        );
+    const byParticipant = new Map(pricing.participants.map((r) => [r.participantId, r]));
+
     return {
       id: go.id,
       token: go.token,
-      pointsToUse: (go as any).pointsToUse ?? 0,
       status: go.status,
       paymentMode: go.paymentMode,
       paymentType: go.paymentType ?? 'cash',
       type: go.type,
       shippingFee: go.shippingFee ? Number(go.shippingFee) : 0,
       shippingFeeMode: (go.shippingFeeMode as 'split' | 'host_pays') ?? 'split',
+      shareDiscount: isDiscountShared(go),
       note: go.note,
       expiresAt: go.expiresAt,
       createdAt: go.createdAt,
       address: go.address,
       table: go.table,
       orderId: go.orderId,
-      order: go.order,
-      participants: go.participants.map((p: any) => {
-        const subtotal = p.items.reduce((sum: number, item: any) => {
-          const unit = Number(item.unitPrice);
-          const toppings = Array.isArray(item.toppingsJson)
-            ? (item.toppingsJson as any[]).reduce(
-              (s: number, t: any) => s + Number(t.price ?? 0),
-              0,
-            )
-            : 0;
-          return sum + (unit + toppings) * item.quantity;
-        }, 0);
-
+      order: go.order
+        ? { id: go.order.id, paymentCode: go.order.paymentCode, status: go.order.status }
+        : null,
+      pricing,
+      pricingFinal: go.pricingSnapshot != null,
+      participants: go.participants.map((p) => {
+        const row = byParticipant.get(p.id);
         return {
           id: p.id,
           userId: p.userId,
@@ -149,12 +315,14 @@ export class GroupOrderService {
           paymentQrToken: p.paymentQrToken,
           paidAt: p.paidAt,
           joinedAt: p.joinedAt,
-          subtotal,
-          pointsToUse: p.pointsToUse ?? 0,
-          pointsReserved: p.pointsReserved ?? 0,
-          pointDiscountAmount: Number(p.pointDiscountAmount ?? 0),
+          subtotal: row?.itemsSubtotal ?? participantItemsSubtotal(p.items),
+          hostRewardShare: row?.hostRewardShare ?? 0,
+          groupDiscountShare: row?.groupDiscountShare ?? 0,
+          shippingShare: row?.shippingShare ?? 0,
+          contribution: row?.contribution ?? participantItemsSubtotal(p.items),
+          isEligible: row?.isEligible ?? false,
           amountDue: p.amountDue != null ? Number(p.amountDue) : null,
-          items: p.items.map((item: any) => ({
+          items: p.items.map((item) => ({
             id: item.id,
             productId: item.productId,
             product: item.product,
@@ -167,54 +335,6 @@ export class GroupOrderService {
         };
       }),
     };
-  }
-
-  /** Validate + clamp điểm host rồi lưu vào GroupOrder. undefined = giữ nguyên giá trị cũ. */
-  private async persistHostPoints(
-    go: { id: string; hostUserId: string | null },
-    pointsToUse?: number,
-  ) {
-    if (pointsToUse === undefined) return;
-
-    let points = 0;
-    if (go.hostUserId && pointsToUse > 0) {
-      const full = await this.prisma.groupOrder.findUnique({
-        where: { id: go.id },
-        include: { participants: { include: { items: true } } },
-      });
-      const base = await this.computePointsBase(full!.participants);
-      const r = await this.orderService.computePointsDiscount(
-        go.hostUserId,
-        base,
-        pointsToUse,
-      );
-      points = r.pointsToSpend;
-    }
-
-    await this.prisma.groupOrder.update({
-      where: { id: go.id },
-      data: { pointsToUse: points } as any,
-    });
-  }
-
-  private async computePointsBase(
-    participants: any[],
-  ): Promise<Prisma.Decimal> {
-    let total = new Prisma.Decimal(0);
-    for (const p of participants) {
-      for (const item of p.items) {
-        const toppingSum = (
-          Array.isArray(item.toppingsJson) ? item.toppingsJson : []
-        ).reduce((s: number, t: any) => s + Number(t.price ?? 0), 0);
-        total = total.add(
-          new Prisma.Decimal(item.unitPrice).add(toppingSum).mul(item.quantity),
-        );
-      }
-    }
-    const pct = await this.resolveGroupDiscount(
-      participants.filter((p) => p.items.length > 0).length,
-    );
-    return total.sub(total.mul(pct).div(100).toDecimalPlaces(0));
   }
 
   async create(hostUserId: string, dto: CreateGroupOrderDto) {
@@ -242,7 +362,7 @@ export class GroupOrderService {
           .catch(() => { });
       }
       return {
-        ...this.serialize(existing),
+        ...(await this.serialize(existing)),
         hostSessionToken: hostParticipant?.sessionToken ?? '',
         hostParticipantId: hostParticipant?.id ?? null,
       };
@@ -251,7 +371,7 @@ export class GroupOrderService {
 
     const token = generateShortToken();
     const sessionToken = randomUUID();
-    const cfg = await this.getConfig();
+    const cfg = await this.promoConfig.getSettings();
     const expiresAt = new Date(
       Date.now() + (cfg.expiryMinutes ?? 120) * 60 * 1000,
     );
@@ -284,7 +404,7 @@ export class GroupOrderService {
 
     const hostParticipant = go.participants.find((p) => p.isHost);
     return {
-      ...this.serialize(go),
+      ...(await this.serialize(go)),
       hostSessionToken: sessionToken,
       hostParticipantId: hostParticipant?.id ?? null,
     };
@@ -311,10 +431,10 @@ export class GroupOrderService {
       void this.chatService
         .closeRoomForGroupOrder(go.id)
         .catch((err: unknown) => this.logger.error(err));
-      return this.serialize(cancelled);
+      return await this.serialize(cancelled);
     }
 
-    return this.serialize(go);
+    return await this.serialize(go);
   }
 
   async findActiveByUser(userId: string) {
@@ -351,7 +471,7 @@ export class GroupOrderService {
       include: this.fullInclude(),
     });
     if (!go) throw new NotFoundException('Không tìm thấy đơn nhóm.');
-    return this.serialize(go);
+    return await this.serialize(go);
   }
 
   async adminUpdateStatus(token: string, status: string) {
@@ -360,7 +480,7 @@ export class GroupOrderService {
       data: { status: status as GroupOrderStatus },
       include: this.fullInclude(),
     });
-    return this.serialize(go);
+    return await this.serialize(go);
   }
 
   async adminDelete(token: string) {
@@ -486,7 +606,7 @@ export class GroupOrderService {
     void this.chatService
       .closeRoomForGroupOrder(go.id)
       .catch((err: unknown) => this.logger.error(err));
-    return this.serialize(updated);
+    return await this.serialize(updated);
   }
 
   async leaveGroupOrder(token: string, sessionToken: string) {
@@ -613,7 +733,7 @@ export class GroupOrderService {
       });
     }
 
-    const cfg = await this.getConfig();
+    const cfg = await this.promoConfig.getSettings();
     if (
       cfg.limitParticipants &&
       go.participants.length >= cfg.limitParticipants
@@ -749,7 +869,7 @@ export class GroupOrderService {
       where: { token },
       include: this.fullInclude(),
     });
-    return this.serialize(updated!);
+    return await this.serialize(updated!);
   }
 
   async markReady(token: string, sessionToken: string) {
@@ -764,10 +884,10 @@ export class GroupOrderService {
       where: { token },
       include: this.fullInclude(),
     });
-    return this.serialize(updated!);
+    return await this.serialize(updated!);
   }
 
-  async lock(token: string, sessionToken: string, pointsToUse?: number) {
+  async lock(token: string, sessionToken: string) {
     const { go, participant } = await this.resolveParticipant(
       token,
       sessionToken,
@@ -780,9 +900,6 @@ export class GroupOrderService {
       throw new BadRequestException('Don nhom khong o trang thai thu thap.');
     }
     await this.storeStatus.assertOpenForOrders();
-    if (!this.isPerParticipantPoints(go)) {
-      await this.persistHostPoints(go, pointsToUse);
-    }
 
     if ((go as any).paymentType === 'bank_transfer') {
       const goFull = await this.prisma.groupOrder.findUnique({
@@ -836,7 +953,7 @@ export class GroupOrderService {
       where: { token },
       include: this.fullInclude(),
     });
-    return this.serialize(updated!);
+    return await this.serialize(updated!);
   }
 
   async checkoutHostPays(
@@ -885,7 +1002,7 @@ export class GroupOrderService {
       where: { token },
       include: this.fullInclude(),
     });
-    return { groupOrder: this.serialize(updated!), order };
+    return { groupOrder: await this.serialize(updated!), order };
   }
 
   async initHostBankTransfer(token: string, sessionToken: string) {
@@ -918,7 +1035,7 @@ export class GroupOrderService {
       where: { token },
       include: this.fullInclude(),
     });
-    return this.serialize(updated!);
+    return await this.serialize(updated!);
   }
 
   async initSplitPayment(
@@ -959,7 +1076,7 @@ export class GroupOrderService {
       where: { token },
       include: this.fullInclude(),
     });
-    return this.serialize(updated!);
+    return await this.serialize(updated!);
   }
 
   async confirmParticipantPaid(
@@ -1040,7 +1157,7 @@ export class GroupOrderService {
       where: { token },
       include: this.fullInclude(),
     });
-    return this.serialize(updated!);
+    return await this.serialize(updated!);
   }
 
   async unlock(token: string, sessionToken: string) {
@@ -1065,7 +1182,7 @@ export class GroupOrderService {
       where: { token },
       include: this.fullInclude(),
     });
-    return this.serialize(updated!);
+    return await this.serialize(updated!);
   }
 
   async setFulfillment(
@@ -1135,7 +1252,42 @@ export class GroupOrderService {
       where: { token },
       include: this.fullInclude(),
     });
-    return this.serialize(updated!);
+    return await this.serialize(updated!);
+  }
+
+  /**
+   * Chủ trả: bật = giảm giá nhóm chia vào phần món từng thành viên (thành viên hoàn lại
+   * host ít hơn). Chỉ đổi cách chia, không đổi tổng đơn — nên cho phép cả sau khi đặt.
+   */
+  async setDiscountSharing(token: string, sessionToken: string, enabled: boolean) {
+    const { go, participant } = await this.resolveParticipant(token, sessionToken);
+    if (!participant.isHost) {
+      throw new ForbiddenException({
+        message: 'Chỉ chủ nhóm mới có thể đổi cách chia giảm giá.',
+        code: 'GROUP_ORDER_HOST_ONLY',
+      });
+    }
+    if (go.paymentMode !== 'host_pays') {
+      throw new BadRequestException({
+        message: 'Chế độ chia tiền luôn chia giảm giá cho từng thành viên.',
+        code: 'GROUP_ORDER_SHARE_DISCOUNT_HOST_PAYS_ONLY',
+      });
+    }
+    if (go.status === GroupOrderStatus.cancelled) {
+      throw new BadRequestException({
+        message: 'Đơn nhóm đã hủy.',
+        code: 'GROUP_ORDER_CANCELLED',
+      });
+    }
+    await this.prisma.groupOrder.update({
+      where: { token },
+      data: { shareDiscount: enabled },
+    });
+    const updated = await this.prisma.groupOrder.findUnique({
+      where: { token },
+      include: this.fullInclude(),
+    });
+    return await this.serialize(updated!);
   }
 
   private async getGlobalDiscount(): Promise<number> {
@@ -1149,91 +1301,16 @@ export class GroupOrderService {
     }
   }
 
-  async getConfig() {
-    const cached = await this.redis.get<
-      ReturnType<typeof this._serializeConfig>
-    >(GROUP_ORDER_CONFIG_KEY);
-    if (cached) return cached;
-
-    const cfg = await this.prisma.groupOrderConfig.findUnique({
-      where: { id: 'default' },
-    });
-    const result = cfg
-      ? this._serializeConfig(cfg)
-      : {
-        id: 'default',
-        isEnabled: true,
-        expiryMinutes: 120,
-        discountTiers: [] as unknown[],
-        limitParticipants: 0,
-      };
-
-    await this.redis.set(
-      GROUP_ORDER_CONFIG_KEY,
-      result,
-      GROUP_ORDER_CONFIG_TTL,
-    );
-    return result;
+  getConfig() {
+    return this.promoConfig.getSettings();
   }
 
-  async updateConfig(data: {
-    isEnabled?: boolean;
-    expiryMinutes?: number;
-    discountTiers?: Array<{ minParticipants: number; discountPercent: number }>;
-    limitParticipants?: number;
-  }) {
-    const updateData: any = { updatedAt: new Date() };
-    if (data.isEnabled !== undefined) updateData.isEnabled = data.isEnabled;
-    if (data.expiryMinutes !== undefined)
-      updateData.expiryMinutes = Math.max(5, data.expiryMinutes);
-    if (data.discountTiers !== undefined) {
-      updateData.discountTiersJson = [...data.discountTiers].sort(
-        (a, b) => b.minParticipants - a.minParticipants,
-      );
-    }
-    if (data.limitParticipants !== undefined) {
-      // 0 = không giới hạn
-      updateData.limitParticipants = Math.max(
-        0,
-        Math.floor(data.limitParticipants),
-      );
-    }
-
-    const cfg = await this.prisma.groupOrderConfig.upsert({
-      where: { id: 'default' },
-      create: {
-        id: 'default',
-        isEnabled: data.isEnabled ?? true,
-        expiryMinutes: data.expiryMinutes ?? 120,
-        discountTiersJson: updateData.discountTiersJson ?? [],
-        limitParticipants:
-          data.limitParticipants !== undefined
-            ? Math.max(0, Math.floor(data.limitParticipants))
-            : 0,
-      },
-      update: updateData,
-    });
-
-    await this.redis.del(GROUP_ORDER_CONFIG_KEY);
-    return this._serializeConfig(cfg);
+  getPublicConfig() {
+    return this.promoConfig.getPublicSettings();
   }
 
-  private _serializeConfig(cfg: {
-    id: string;
-    isEnabled: boolean;
-    expiryMinutes: number;
-    discountTiersJson: unknown;
-    limitParticipants?: number | null;
-  }) {
-    return {
-      id: cfg.id,
-      isEnabled: cfg.isEnabled,
-      expiryMinutes: cfg.expiryMinutes,
-      discountTiers: Array.isArray(cfg.discountTiersJson)
-        ? cfg.discountTiersJson
-        : [],
-      limitParticipants: cfg.limitParticipants ?? 0,
-    };
+  updateConfig(data: UpdateGroupOrderSettingsInput) {
+    return this.promoConfig.updateSettings(data);
   }
 
   @Cron(CronExpression.EVERY_10_MINUTES)
@@ -1263,29 +1340,9 @@ export class GroupOrderService {
     this.logger.log(`Cleaned up ${ids.length} expired group order(s).`);
   }
 
-  private async resolveGroupDiscount(
-    participantCount: number,
-  ): Promise<number> {
-    const cfg = await this.prisma.groupOrderConfig.findUnique({
-      where: { id: 'default' },
-    });
-    if (!cfg || !cfg.isEnabled) return 0;
-    const tiers = Array.isArray(cfg.discountTiersJson)
-      ? (cfg.discountTiersJson as Array<{
-        minParticipants: number;
-        discountPercent: number;
-      }>)
-      : [];
-    const sorted = [...tiers].sort(
-      (a, b) => b.minParticipants - a.minParticipants,
-    );
-    const match = sorted.find((t) => participantCount >= t.minParticipants);
-    return match?.discountPercent ?? 0;
-  }
-
   async autoConfirmParticipantPaid(participantId: string): Promise<{
     token: string;
-    state: ReturnType<typeof this.serialize>;
+    state: Awaited<ReturnType<typeof this.serialize>>;
     orderId: string | null;
   } | null> {
     const participant = await this.prisma.groupOrderParticipant.findUnique({
@@ -1317,6 +1374,8 @@ export class GroupOrderService {
         });
         if (res.count === 0) return false;
 
+        // Chỉ còn tác dụng với nhóm đã khoá điểm trước khi bỏ điểm cho đơn nhóm —
+        // đơn nhóm mới luôn có pointsReserved = 0.
         if (
           participant.userId &&
           participant.pointsReserved > 0 &&
@@ -1421,14 +1480,19 @@ export class GroupOrderService {
       where: { token },
       include: this.fullInclude(),
     });
-    return { token, state: this.serialize(updated!), orderId: finalOrderId };
+    return { token, state: await this.serialize(updated!), orderId: finalOrderId };
   }
 
   private async createFinalOrder(
-    go: any,
+    go: GroupOrderWithItems,
     paymentType: 'cash' | 'bank_transfer',
     alreadyPaid = false,
   ) {
+    // Bảng giá chốt từ cùng engine hiển thị cho khách; đơn nhóm không dùng điểm UjCha.
+    const promoSnapshot = await this.promoConfig.getLivePromoConfig();
+    const pricing = await this.computePricing(go, promoSnapshot);
+    const rewardItemId = pricing.hostReward.itemId;
+
     let totalAmount = new Prisma.Decimal(0);
 
     const orderItemsData: Prisma.OrderItemCreateManyOrderInput[] = [];
@@ -1438,10 +1502,9 @@ export class GroupOrderService {
         const toppings = Array.isArray(item.toppingsJson)
           ? item.toppingsJson
           : [];
-        const toppingSum = toppings.reduce(
-          (s: number, t: any) => s + Number(t.price ?? 0),
-          0,
-        );
+        const toppingSum = participantItemsSubtotal([
+          { unitPrice: 0, quantity: 1, toppingsJson: toppings },
+        ]);
         const unitPrice = new Prisma.Decimal(item.unitPrice).add(
           new Prisma.Decimal(toppingSum),
         );
@@ -1455,24 +1518,18 @@ export class GroupOrderService {
           extrasJson: item.toppingsJson ?? [],
           optionsJson: item.selectedOptions ?? {},
           optionDetailsJson: [],
-          note: item.note ?? null,
+          note:
+            item.id === rewardItemId
+              ? [HOST_REWARD_NOTE, item.note].filter(Boolean).join(' ')
+              : (item.note ?? null),
         });
       }
     }
 
-    const activeParticipants = go.participants.filter(
-      (p: any) => p.items.length > 0,
+    // Order.discountAmount gồm cả ly thưởng để tổng đơn khớp; phần giảm nhóm lưu riêng.
+    const discountAmount = new Prisma.Decimal(
+      pricing.groupDiscount + pricing.hostRewardDiscount,
     );
-    const discountPercent = await this.resolveGroupDiscount(
-      activeParticipants.length,
-    );
-    const discountAmount =
-      discountPercent > 0
-        ? totalAmount
-          .mul(new Prisma.Decimal(discountPercent))
-          .div(new Prisma.Decimal(100))
-          .toDecimalPlaces(0)
-        : new Prisma.Decimal(0);
 
     // ── Resolve toạ độ giao hàng: ưu tiên addressId đã lưu, fallback inline ──
     let resolvedLat: number | null = null;
@@ -1494,98 +1551,17 @@ export class GroupOrderService {
       resolvedLat = go.inlineLat ?? null;
       resolvedLng = go.inlineLng ?? null;
     }
-    const perParticipantPoints =
-      !alreadyPaid &&
-      paymentType === 'bank_transfer' &&
-      go.paymentMode === 'split';
 
-    let pointsToSpend = 0;
-    let pointDiscountMoney = new Prisma.Decimal(0);
-    const participantPointPlans: Array<{
-      participantId: string;
-      userId: string;
-      points: number;
-      discount: Prisma.Decimal;
-    }> = [];
-
-    // ── Điểm của host: tính lại + clamp theo dữ liệu thực tế lúc tạo đơn ──
-    if (perParticipantPoints) {
-      for (const p of activeParticipants) {
-        if (!p.userId || (p.pointsToUse ?? 0) < 1) continue;
-        const sub = this.participantSubtotal(p);
-        // base = phần của người đó sau giảm giá nhóm (khớp FE, không gồm ship)
-        const base = sub.sub(
-          sub.mul(discountPercent).div(100).toDecimalPlaces(0),
-        );
-        const r = await this.orderService.computePointsDiscount(
-          p.userId,
-          base,
-          p.pointsToUse,
-        );
-        if (r.pointsToSpend < 1) continue;
-        participantPointPlans.push({
-          participantId: p.id,
-          userId: p.userId,
-          points: r.pointsToSpend,
-          discount: r.discountMoney,
-        });
-        pointDiscountMoney = pointDiscountMoney.add(r.discountMoney);
-      }
-    } else if (go.hostUserId && (go.pointsToUse ?? 0) > 0) {
-      const r = await this.orderService.computePointsDiscount(
-        go.hostUserId,
-        totalAmount.sub(discountAmount),
-        go.pointsToUse,
-      );
-      pointsToSpend = r.pointsToSpend;
-      pointDiscountMoney = r.discountMoney;
-    }
     const shippingFee = new Prisma.Decimal(go.shippingFee ?? 0);
     const isSplitBankTransfer =
       !alreadyPaid &&
       paymentType === 'bank_transfer' &&
       go.paymentMode === 'split';
 
-    const participantPayables: Array<{
-      id: string;
-      due: Prisma.Decimal;
-      point: Prisma.Decimal;
-      reserved: number;
-    }> = [];
-
-    if (isSplitBankTransfer) {
-      const n = activeParticipants.length;
-      const hostPaysShipping = go.shippingFeeMode === 'host_pays';
-      for (const p of activeParticipants) {
-        const sub = this.participantSubtotal(p);
-        const disc = sub.mul(discountPercent).div(100).toDecimalPlaces(0);
-        const ship = hostPaysShipping
-          ? p.isHost
-            ? shippingFee
-            : new Prisma.Decimal(0)
-          : n > 0
-            ? shippingFee.div(n).toDecimalPlaces(0)
-            : new Prisma.Decimal(0);
-        const plan = participantPointPlans.find(
-          (x) => x.participantId === p.id,
-        );
-        const point = plan?.discount ?? new Prisma.Decimal(0);
-        const due = Prisma.Decimal.max(0, sub.sub(disc).add(ship).sub(point));
-        participantPayables.push({
-          id: p.id,
-          due,
-          point,
-          reserved: plan?.points ?? 0,
-        });
-      }
-    }
-    const finalAmount = totalAmount
-      .sub(discountAmount)
-      .sub(pointDiscountMoney)
-      .add(shippingFee);
+    const finalAmount = totalAmount.sub(discountAmount).add(shippingFee);
     const paymentCode = await this.generateOrderPaymentCode();
     const host = await this.prisma.user.findUnique({
-      where: { id: go.hostUserId ?? undefined },
+      where: { id: go.hostUserId },
       select: { name: true, phone: true },
     });
 
@@ -1593,7 +1569,7 @@ export class GroupOrderService {
       async (tx) => {
         const created = await tx.order.create({
           data: {
-            userId: go.hostUserId ?? null,
+            userId: go.hostUserId,
             type: go.type,
             addressId: go.addressId ?? null,
             tableId: go.tableId ?? null,
@@ -1601,8 +1577,6 @@ export class GroupOrderService {
             scheduledDeliveryTime: go.scheduledDeliveryTime ?? null,
             totalAmount,
             discountAmount,
-            pointDiscountAmount: pointDiscountMoney,
-            pointsReserved: pointsToSpend,
             finalAmount,
             shippingFee,
             status: OrderStatus.pending,
@@ -1610,7 +1584,7 @@ export class GroupOrderService {
               ? PaymentStatus.paid
               : PaymentStatus.pending,
             paidAt: alreadyPaid ? new Date() : null,
-            paymentType: paymentType as any,
+            paymentType,
             paymentCode,
             guestDeliveryName: host?.name ?? null,
             guestDeliveryPhone: host?.phone ?? null,
@@ -1626,44 +1600,52 @@ export class GroupOrderService {
           },
         });
 
-        // 1) Split + bank_transfer: khoá điểm từng người và chốt số tiền phải trả
-        for (const pay of participantPayables) {
-          const plan = participantPointPlans.find(
-            (x) => x.participantId === pay.id,
-          );
-          if (plan) {
-            await this.pointService.lockPointsTx(tx, plan.userId, plan.points);
-          }
-          await tx.groupOrderParticipant.update({
-            where: { id: pay.id },
-            data: {
-              amountDue: pay.due,
-              pointsReserved: pay.reserved,
-              pointDiscountAmount: pay.point,
+        await tx.groupOrder.update({
+          where: { id: go.id },
+          data: {
+            promoConfigSnapshot: promoSnapshot as unknown as Prisma.InputJsonValue,
+            pricingSnapshot: pricing as unknown as Prisma.InputJsonValue,
+            groupDiscountAmount: new Prisma.Decimal(pricing.groupDiscount),
+          },
+        });
+        if (pricing.hostReward.applied) {
+          const ledger = {
+            sourceOrderId: created.id,
+            redeemedOrderId: created.id,
+            redeemedProductId: pricing.hostReward.productId,
+            redeemedAt: new Date(),
+            status: 'redeemed' as const,
+            maxRetailPrice: new Prisma.Decimal(pricing.hostReward.maxRetailPrice),
+            eligibleProductIds: promoSnapshot.hostReward.eligibleProductIds,
+            eligibleCategoryIds: promoSnapshot.hostReward.eligibleCategoryIds,
+            revokedAt: null,
+            revokeReason: null,
+          };
+          await tx.groupHostReward.upsert({
+            where: { groupOrderId: go.id },
+            create: {
+              ...ledger,
+              groupOrderId: go.id,
+              userId: go.hostUserId,
+              code: `FREE-${randomBytes(4).toString('hex').toUpperCase()}`,
             },
+            update: ledger,
           });
         }
-
-        // 2) Đơn thường / host_pays: điểm của host (giữ nguyên logic cũ)
-        if (pointsToSpend > 0 && go.hostUserId) {
-          if (alreadyPaid) {
-            await this.pointService.spendReservedPointsTx(
-              tx,
-              go.hostUserId,
-              pointsToSpend,
-              { source: PointSource.order, referenceId: created.id },
-            );
-            await tx.order.update({
-              where: { id: created.id },
-              data: { pointsConsumed: pointsToSpend, pointsReserved: 0 },
-            });
-          } else {
-            await this.pointService.lockPointsTx(
-              tx,
-              go.hostUserId,
-              pointsToSpend,
-            );
-          }
+        for (const row of pricing.participants) {
+          await tx.groupOrderParticipant.update({
+            where: { id: row.participantId },
+            data: {
+              itemsSubtotal: new Prisma.Decimal(row.itemsSubtotal),
+              groupDiscountShare: new Prisma.Decimal(row.groupDiscountShare),
+              shippingShare: new Prisma.Decimal(row.shippingShare),
+              contributionAmount: new Prisma.Decimal(row.contribution),
+              // Split + chuyển khoản: số tiền webhook cần nhận từ từng người.
+              ...(isSplitBankTransfer && row.itemsSubtotal > 0
+                ? { amountDue: new Prisma.Decimal(row.contribution) }
+                : {}),
+            },
+          });
         }
         return created;
       },
@@ -1704,7 +1686,12 @@ export class GroupOrderService {
       this.logger.error(`Group order notification failed: ${err}`),
     );
 
-    return { ...order, discountPercent };
+    return {
+      ...order,
+      groupDiscount: pricing.groupDiscount,
+      hostRewardDiscount: pricing.hostRewardDiscount,
+      appliedTier: pricing.appliedTier,
+    };
   }
 
   private async notifyGroupOrderCreated(
@@ -1729,11 +1716,7 @@ export class GroupOrderService {
     );
   }
 
-  async checkoutSplitCash(
-    token: string,
-    sessionToken: string,
-    pointsToUse?: number,
-  ) {
+  async checkoutSplitCash(token: string, sessionToken: string) {
     const { go, participant } = await this.resolveParticipant(
       token,
       sessionToken,
@@ -1756,7 +1739,6 @@ export class GroupOrderService {
       throw new BadRequestException('Chi ap dung cho phuong thuc tien mat.');
     }
     await this.storeStatus.assertOpenForOrders();
-    await this.persistHostPoints(go, pointsToUse);
     const goFull = await this.prisma.groupOrder.findUnique({
       where: { token },
       include: { participants: { include: { items: true } } },
@@ -1813,7 +1795,7 @@ export class GroupOrderService {
       where: { token },
       include: this.fullInclude(),
     });
-    return { groupOrder: this.serialize(updated!), order };
+    return { groupOrder: await this.serialize(updated!), order };
   }
 
   private async generateOrderPaymentCode(): Promise<string> {
@@ -1835,10 +1817,10 @@ export class GroupOrderService {
       include: this.fullInclude(),
     });
     if (!go) return null;
-    return this.serialize(go);
+    return await this.serialize(go);
   }
 
-  private async resolveParticipant(token: string, sessionToken: string) {
+  async resolveParticipant(token: string, sessionToken: string) {
     const go = await this.prisma.groupOrder.findUnique({
       where: { token },
       include: { participants: true },
@@ -1861,100 +1843,6 @@ export class GroupOrderService {
     }
 
     return { go, participant };
-  }
-
-  private isPerParticipantPoints(go: {
-    paymentMode: string;
-    paymentType?: string | null;
-  }) {
-    return go.paymentMode === 'split' && go.paymentType === 'bank_transfer';
-  }
-
-  private participantSubtotal(p: any): Prisma.Decimal {
-    let total = new Prisma.Decimal(0);
-    for (const item of p.items) {
-      const toppingSum = (
-        Array.isArray(item.toppingsJson) ? item.toppingsJson : []
-      ).reduce((s: number, t: any) => s + Number(t.price ?? 0), 0);
-      total = total.add(
-        new Prisma.Decimal(item.unitPrice).add(toppingSum).mul(item.quantity),
-      );
-    }
-    return total;
-  }
-
-  /** Participant tự đặt số điểm muốn dùng cho phần của mình (chỉ lưu; clamp thật ở lúc lock). */
-  async setMyPoints(token: string, sessionToken: string, pointsToUse: number) {
-    const { go, participant } = await this.resolveParticipant(
-      token,
-      sessionToken,
-    );
-
-    if (go.status !== GroupOrderStatus.collecting) {
-      throw new BadRequestException({
-        message: 'Chỉ có thể chỉnh điểm khi đơn nhóm đang thu thập.',
-        code: 'GROUP_ORDER_NOT_COLLECTING',
-      });
-    }
-    if (!participant.userId) {
-      throw new ForbiddenException({
-        message: 'Cần đăng nhập để dùng điểm.',
-        code: 'GROUP_ORDER_POINTS_REQUIRE_AUTH',
-      });
-    }
-
-    const requested = Number.isFinite(pointsToUse)
-      ? Math.max(0, Math.floor(pointsToUse))
-      : 0;
-
-    // Base tính điểm: PHẦN CỦA RIÊNG participant này sau giảm giá theo bậc số người —
-    // không phải tổng tiền cả đơn nhóm.
-    const goFull = await this.prisma.groupOrder.findUnique({
-      where: { id: go.id },
-      include: { participants: { include: { items: true } } },
-    });
-    const targetParticipant = goFull!.participants.find(
-      (p) => p.id === participant.id,
-    )!;
-    const activeParticipants = goFull!.participants.filter(
-      (p) => p.items.length > 0,
-    );
-    const discountPercent = await this.resolveGroupDiscount(
-      activeParticipants.length,
-    );
-    const mySub = this.participantSubtotal(targetParticipant);
-    const myBase = mySub.sub(
-      mySub.mul(discountPercent).div(100).toDecimalPlaces(0),
-    );
-
-    // Tổng cả nhóm (chỉ dùng để check điều kiện minOrderAmountToSpend)
-    let groupTotal = new Prisma.Decimal(0);
-    for (const p of activeParticipants) {
-      groupTotal = groupTotal.add(this.participantSubtotal(p));
-    }
-    const groupBase = groupTotal.sub(
-      groupTotal.mul(discountPercent).div(100).toDecimalPlaces(0),
-    );
-
-    // Validate/clamp thật sự qua PointConfig (rate, maxUsagePercent, minOrderAmountToSpend,
-    // số dư điểm khả dụng) — không tin số client gửi lên.
-    const { pointsToSpend } = await this.orderService.computePointsDiscount(
-      participant.userId,
-      myBase,
-      requested,
-      groupBase, // eligibility theo tổng nhóm
-    );
-
-    await this.prisma.groupOrderParticipant.update({
-      where: { id: participant.id },
-      data: { pointsToUse: pointsToSpend },
-    });
-
-    const updated = await this.prisma.groupOrder.findUnique({
-      where: { token },
-      include: this.fullInclude(),
-    });
-    return this.serialize(updated!);
   }
 
   async cancelGroupOrdersAndReleasePoints(

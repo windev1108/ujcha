@@ -1,5 +1,6 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { OrderStatus, PaymentStatus, PointSource, PointTransactionType } from '@prisma/client';
+import { isGroupPromoOrder } from '../group-promo/group-promo.orders';
 import { PrismaService } from '../prisma/prisma.service';
 import { PointPolicyService } from '../point/point-policy.service';
 import { PointService } from '../point/point.service';
@@ -55,7 +56,9 @@ export class LoyaltyService {
       potentialPoints = Math.max(0, Math.floor(Number(earned.toString())));
     }
 
+    const isGroupOrder = await isGroupPromoOrder(this.prisma, order.id);
     const isEligible =
+      !isGroupOrder &&
       order.status === OrderStatus.completed &&
       order.paymentStatus === PaymentStatus.paid &&
       !alreadyClaimed &&
@@ -87,6 +90,9 @@ export class LoyaltyService {
     }
     if (!order.completedAt) {
       throw new BadRequestException({ message: 'Thiếu thời điểm hoàn thành đơn.', code: 'ORDER_MISSING_COMPLETED_AT' });
+    }
+    if (await isGroupPromoOrder(this.prisma, order.id)) {
+      throw new BadRequestException({ message: 'Đơn nhóm không áp dụng tích điểm UjCha.', code: 'GROUP_ORDER_POINTS_NOT_ALLOWED' });
     }
     const already = await this.prisma.pointTransaction.findFirst({
       where: {

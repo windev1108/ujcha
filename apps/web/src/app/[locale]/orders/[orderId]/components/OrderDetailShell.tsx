@@ -11,10 +11,12 @@ import {
   Bike,
   UserPlus,
   RotateCcw,
+  Gift,
+  Wallet,
 } from "lucide-react";
 import { io } from "socket.io-client";
 import { ShipperLiveMap } from "./ShipperLiveMap";
-import { useRouter } from "@/i18n/navigation";
+import { Link, useRouter } from "@/i18n/navigation";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useOrderDetailQuery, orderKeys } from "@/services/order/hooks";
 import { useOrderStatusSocket } from "@/hooks/useOrderStatusSocket";
@@ -595,36 +597,21 @@ export function OrderDetailShell({ paymentCode }: { paymentCode: string }) {
   const isGroupBankTransfer = isGroupOrder && isPendingBankTransfer;
 
   const orderTotalItems = parseFloat(order.totalAmount);
-  const orderDiscountAmt = parseFloat(order.discountAmount ?? '0');
   const orderPointDiscountAmt = parseFloat(order.pointDiscountAmount ?? '0');
-  const orderShipping = parseFloat(order.shippingFee ?? '0');
-  const splitParticipants = groupOrder?.participants.filter((p) => p.items.length > 0) ?? [];
-  const splitN = splitParticipants.length;
-  const discountFraction = orderTotalItems > 0 ? orderDiscountAmt / orderTotalItems : 0;
-  // Điểm chỉ do một người dùng nhưng làm lợi cho cả đơn — suy ra phần mỗi
-  // thành viên được hưởng theo tỉ lệ subtotal, giống cách tính discountFraction.
+  // Đơn nhóm mới không dùng điểm; chỉ đơn nhóm cũ còn pointDiscountAmount trên Order.
   const pointFraction = orderTotalItems > 0 ? orderPointDiscountAmt / orderTotalItems : 0;
-  const perParticipantShipping = splitN > 0 ? Math.round(orderShipping / splitN) : 0;
-  const splitShippingFeeMode = groupOrder?.shippingFeeMode ?? 'split';
 
-  // Ưu tiên số BE trả riêng cho từng participant nếu có; nếu không, suy ra theo tỉ lệ subtotal
   function getPointShare(p: GroupOrderParticipant) {
-    return p.pointDiscountAmount != null
-      ? Math.round(p.pointDiscountAmount)
-      : Math.round(p.subtotal * pointFraction);
+    return Math.round(p.subtotal * pointFraction);
   }
 
+  // Phần giảm giá nhóm, phí ship và số tiền đóng góp do backend phân bổ — không tính lại ở client.
   function calcSplitAmount(p: GroupOrderParticipant) {
-    const discountShare = Math.round(p.subtotal * discountFraction);
-    const shippingShare = splitShippingFeeMode === 'host_pays'
-      ? (p.isHost ? Math.round(orderShipping) : 0)
-      : perParticipantShipping;
     const pointShare = getPointShare(p);
-    const computed = Math.max(0, Math.round(p.subtotal - discountShare + shippingShare - pointShare));
     return {
-      total: p.amountDue != null ? Math.round(p.amountDue) : computed,
-      discountShare,
-      shippingShare,
+      total: p.amountDue != null ? Math.round(p.amountDue) : Math.max(0, p.contribution - pointShare),
+      discountShare: p.groupDiscountShare,
+      shippingShare: p.shippingShare,
       pointShare,
     };
   }
@@ -1255,7 +1242,7 @@ export function OrderDetailShell({ paymentCode }: { paymentCode: string }) {
                                         )}
                                         {shippingShare > 0 && (
                                           <span className="flex justify-between">
-                                            <span className="text-foreground/60">{t(splitShippingFeeMode === 'host_pays' ? "group_split_shipping_all" : "group_split_shipping")}</span>
+                                            <span className="text-foreground/60">{t(groupOrder.shippingFeeMode === 'host_pays' ? "group_split_shipping_all" : "group_split_shipping")}</span>
                                             <span>+{fmtVnd(shippingShare)}</span>
                                           </span>
                                         )}
@@ -1292,59 +1279,6 @@ export function OrderDetailShell({ paymentCode }: { paymentCode: string }) {
                     )}
                   </div>
                 )}
-
-                {/* Host trả toàn bộ, nhưng vẫn minh bạch phần giảm giá mỗi thành viên được hưởng */}
-                {groupOrder.paymentMode === "host_pays" && (() => {
-                  const withItems = groupOrder.participants.filter((p) => p.items.length > 0);
-                  const rows = withItems
-                    .map((p) => ({
-                      p,
-                      discountShare: Math.round(p.subtotal * discountFraction),
-                      pointShare: getPointShare(p),
-                    }))
-                    .filter((r) => r.discountShare > 0 || r.pointShare > 0);
-                  if (rows.length === 0) return null;
-                  return (
-                    <div className="mb-5 space-y-2 rounded-2xl border border-black/6 bg-surface-soft px-4 py-3">
-                      <p className="text-[10px] font-semibold uppercase tracking-[0.2em] text-muted">
-                        {t("group_member_discount_breakdown")}
-                      </p>
-                      <ul className="space-y-2">
-                        {rows.map(({ p, discountShare, pointShare }) => (
-                          <li key={p.id} className="flex items-center gap-2.5">
-                            {p.avatar ? (
-                              <div className="relative size-6 shrink-0 overflow-hidden rounded-full ring-1 ring-black/8">
-                                <Image src={p.avatar} alt={p.name} fill className="object-cover" sizes="24px" />
-                              </div>
-                            ) : (
-                              <div className="flex size-6 shrink-0 items-center justify-center rounded-full bg-[#1a3c34]/10 text-[10px] font-bold text-[#1a3c34]">
-                                {p.name[0]}
-                              </div>
-                            )}
-                            <span className="flex-1 min-w-0 truncate text-xs text-foreground">{p.name}</span>
-                            <span className="shrink-0 flex items-center gap-1 text-xs font-semibold tabular-nums text-emerald-600">
-                              -{fmtVnd(discountShare + pointShare)}
-                              <InfoPopup size="sm">
-                                {discountShare > 0 && (
-                                  <span className="flex justify-between">
-                                    <span className="text-foreground/60">{t("group_split_discount")}</span>
-                                    <span className="text-emerald-600">-{fmtVnd(discountShare)}</span>
-                                  </span>
-                                )}
-                                {pointShare > 0 && (
-                                  <span className="flex justify-between">
-                                    <span className="text-foreground/60">{t("group_point_discount")}</span>
-                                    <span className="text-emerald-600">-{fmtVnd(pointShare)}</span>
-                                  </span>
-                                )}
-                              </InfoPopup>
-                            </span>
-                          </li>
-                        ))}
-                      </ul>
-                    </div>
-                  );
-                })()}
 
                 {/* Auto-cancel warning */}
                 {groupQrRemaining > 0 && (
@@ -1450,7 +1384,7 @@ export function OrderDetailShell({ paymentCode }: { paymentCode: string }) {
                                     )}
                                     {shippingShare > 0 && (
                                       <span className="flex justify-between">
-                                        <span className="text-foreground/60">{t(splitShippingFeeMode === 'host_pays' ? "group_split_shipping_all" : "group_split_shipping")}</span>
+                                        <span className="text-foreground/60">{t(groupOrder.shippingFeeMode === 'host_pays' ? "group_split_shipping_all" : "group_split_shipping")}</span>
                                         <span>+{fmtVnd(shippingShare)}</span>
                                       </span>
                                     )}
@@ -1484,6 +1418,39 @@ export function OrderDetailShell({ paymentCode }: { paymentCode: string }) {
           )}
 
 
+
+          {/* ── Phòng thu tiền: chủ trả → thành viên chuyển khoản trả lại chủ nhóm ── */}
+          {isGroupOrder && groupOrder?.paymentMode === "host_pays" && groupToken && order.status !== "cancelled" &&
+            groupOrder.participants.some((p) => !p.isHost && p.items.length > 0) && (
+            <motion.div
+              initial={{ opacity: 0, y: 14 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ ...revealTransition, delay: 0.16 }}
+              className="rounded-3xl border border-black/6 bg-white p-5 shadow-[0_4px_20px_-8px_rgba(0,0,0,0.1)] sm:p-6"
+            >
+              <div className="flex items-start gap-3">
+                <div className="flex size-11 shrink-0 items-center justify-center rounded-full bg-[#1a3c34] text-white">
+                  <Wallet className="size-5" />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <p className="text-[10px] font-semibold uppercase tracking-[0.2em] text-muted">{t("collect_eyebrow")}</p>
+                  <p className="mt-0.5 text-base font-semibold text-foreground">
+                    {isGroupOrderHost ? t("collect_order_cta_title_host") : t("collect_order_cta_title_member")}
+                  </p>
+                  <p className="mt-0.5 text-sm text-foreground/60">
+                    {isGroupOrderHost ? t("collect_order_cta_desc_host") : t("collect_order_cta_desc_member")}
+                  </p>
+                </div>
+              </div>
+              <Link
+                href={ROUTES.GROUP_ORDER_COLLECT(groupToken)}
+                className="mt-4 inline-flex h-11 w-full items-center justify-center gap-1.5 rounded-full bg-[#1a3c34] px-6 text-[15px] font-semibold text-white hover:opacity-90 sm:w-auto"
+              >
+                <QrCode className="size-4" />
+                {isGroupOrderHost ? t("collect_order_cta_host") : t("collect_order_cta_member")}
+              </Link>
+            </motion.div>
+          )}
 
           {/* ── Items ─────────────────────────────────────────────── */}
           <motion.div
@@ -1778,12 +1745,27 @@ export function OrderDetailShell({ paymentCode }: { paymentCode: string }) {
                       <span>{t("temporarily_calculated")}</span>
                       <span className="tabular-nums font-medium text-foreground">{fmtVnd(subtotal)}</span>
                     </div>
-                    {discount > 0 && (
-                      <div className="flex justify-between text-foreground/65">
-                        <span>{t("discount")}</span>
-                        <span className="tabular-nums font-medium text-kun-products-forest">-{fmtVnd(discount)}</span>
-                      </div>
-                    )}
+                    {(() => {
+                      // Đơn nhóm: tách ly thưởng chủ nhóm khỏi giảm giá nhóm cho dễ hiểu.
+                      const reward = isGroupOrder ? (groupOrder?.pricing.hostRewardDiscount ?? 0) : 0;
+                      const rest = Math.max(0, discount - reward);
+                      return (
+                        <>
+                          {reward > 0 && (
+                            <div className="flex justify-between text-foreground/65">
+                              <span className="flex items-center gap-1"><Gift className="size-3.5" />{t("group_host_reward_line")}</span>
+                              <span className="tabular-nums font-medium text-kun-products-forest">-{fmtVnd(reward)}</span>
+                            </div>
+                          )}
+                          {rest > 0 && (
+                            <div className="flex justify-between text-foreground/65">
+                              <span>{isGroupOrder ? t("group_group_discount_label") : t("discount")}</span>
+                              <span className="tabular-nums font-medium text-kun-products-forest">-{fmtVnd(rest)}</span>
+                            </div>
+                          )}
+                        </>
+                      );
+                    })()}
                     {pointDiscount > 0 && (
                       <div className="flex justify-between text-foreground/65">
                         <span>{t("points_label")}</span>

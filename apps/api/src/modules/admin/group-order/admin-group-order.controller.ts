@@ -19,8 +19,8 @@ import { GroupOrderService } from '../../group-order/group-order.service';
 import {
   AdminListGroupOrdersQueryDto,
   AdminUpdateStatusDto,
-  UpdateGroupOrderConfigDto,
 } from '../../group-order/dto/group-order.dto';
+import { UpdateGroupOrderSettingsDto } from '../../group-promo/dto/group-promo.dto';
 
 @ApiTags('admin-group-orders')
 @ApiBearerAuth('admin-access-token')
@@ -45,13 +45,8 @@ export class AdminGroupOrderController {
   @Put('config')
   @HttpCode(200)
   @ApiOperation({ summary: 'Cập nhật cấu hình đơn nhóm & bậc giảm giá' })
-  updateConfig(@Body() dto: UpdateGroupOrderConfigDto) {
-    return this.groupOrderService.updateConfig({
-      isEnabled: dto.isEnabled,
-      expiryMinutes: dto.expiryMinutes,
-      discountTiers: dto.discountTiers,
-      limitParticipants: dto.limitParticipants,
-    });
+  updateConfig(@Body() dto: UpdateGroupOrderSettingsDto) {
+    return this.groupOrderService.updateConfig(dto);
   }
 
   @Get(':token')

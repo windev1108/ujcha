@@ -5,12 +5,12 @@ import { useRouter } from "next/navigation";
 import { motion, AnimatePresence, useInView } from "motion/react";
 import {
   ArrowRight, ChevronRight, Loader2,
-  PauseCircle, Share2, ShoppingBag, Sparkles, Timer, Truck, User, Users, Users2, Zap,
+  CheckCircle2, CupSoda, Gift, PauseCircle, Share2, ShoppingBag, Sparkles, Timer, Truck, User, Users, Users2, Zap,
 } from "lucide-react";
 import { Button } from "@heroui/react";
 import { ROUTES } from "@/lib/routes";
 import { useAuthStore } from "@/store/auth-store";
-import { fetchGroupOrderConfig, type GroupDiscountTier } from "@/services/group-order/api";
+import { fetchGroupOrderConfig, type GroupDiscountTier, type GroupOrderConfig } from "@/services/group-order/api";
 import { fetchMyGroupOrderSessions } from "@/services/group-order/api";
 import { useTranslations } from "next-intl";
 import { CreateGroupOrderModal } from "@/components/group-order/CreateGroupOrderModal";
@@ -59,6 +59,11 @@ function DiscountTierCard({ tier, index, isMax, isActive, activeCount }: {
       </div>
       <div className="min-w-0 flex-1">
         <p className="text-sm font-bold text-foreground">{t("tier_min_members", { count: tier.minParticipants })}</p>
+        {tier.minSubtotal > 0 && (
+          <p className="text-[11px] text-foreground/50">
+            {t("tier_min_subtotal", { amount: new Intl.NumberFormat("vi-VN").format(tier.minSubtotal) })}
+          </p>
+        )}
         <p className="mt-0.5 text-xs text-foreground/50">
           {activeCount >= tier.minParticipants
             ? t("tier_active")
@@ -67,7 +72,9 @@ function DiscountTierCard({ tier, index, isMax, isActive, activeCount }: {
       </div>
       <div className="flex shrink-0 flex-col items-end">
         <span className={`text-2xl font-bold tabular-nums ${isMax ? "text-[#1a3c34]" : "text-foreground/70"}`}>
-          -{tier.discountPercent}%
+          {tier.discountType === "percent"
+            ? `-${tier.discountValue}%`
+            : `-${new Intl.NumberFormat("vi-VN").format(tier.discountValue)}đ`}
         </span>
         {isMax && (
           <span className="mt-0.5 rounded-full bg-[#1a3c34] px-2 py-0.5 text-[9px] font-bold uppercase tracking-wide text-white">
@@ -125,6 +132,7 @@ export function GroupOrderLandingShell() {
   const [configLoaded, setConfigLoaded] = useState(false);
   const [limitMembers, setLimitMember] = useState(0);
   const [isEnabled, setIsEnabled] = useState(true);
+  const [hostReward, setHostReward] = useState<GroupOrderConfig["hostReward"] | null>(null);
   const [storeClosedInfo, setStoreClosedInfo] = useState<{ code: string } | null>(null);
 
   useEffect(() => {
@@ -132,6 +140,7 @@ export function GroupOrderLandingShell() {
       .then((cfg) => {
         setTiers(cfg.discountTiers);
         setIsEnabled(cfg.isEnabled);
+        setHostReward(cfg.hostReward?.isEnabled ? cfg.hostReward : null);
         if (cfg.expiryMinutes) setExpiryMinutes(cfg.expiryMinutes); setLimitMember(cfg.limitParticipants)
       })
       .catch(() => { })
@@ -139,7 +148,8 @@ export function GroupOrderLandingShell() {
   }, []);
 
   const sorted = [...tiers].sort((a, b) => a.minParticipants - b.minParticipants);
-  const maxDiscount = tiers.length > 0 ? Math.max(...tiers.map((t) => t.discountPercent)) : null;
+  const percentTiers = tiers.filter((t) => t.discountType === "percent");
+  const maxDiscount = percentTiers.length > 0 ? Math.max(...percentTiers.map((t) => t.discountValue)) : null;
 
 
   const hasDiscount = configLoaded && sorted.length > 0;
@@ -342,6 +352,56 @@ export function GroupOrderLandingShell() {
                 </div>
               )}
             </div>
+          </div>
+        </section>
+      )}
+
+      {/* ── Host free drink ── */}
+      {hostReward && (
+        <section className="px-5 py-14 sm:py-16">
+          <div className="mx-auto max-w-[72rem]">
+            <motion.div
+              initial={{ opacity: 0, y: 14 }}
+              whileInView={{ opacity: 1, y: 0 }}
+              viewport={{ once: true, margin: "-48px" }}
+              className="mx-auto grid max-w-3xl gap-6 overflow-hidden rounded-3xl border border-black/6 bg-white p-5 shadow-[0_4px_20px_-8px_rgba(0,0,0,0.1)] sm:grid-cols-[auto_1fr] sm:p-8"
+            >
+              <div className="flex size-16 items-center justify-center rounded-full bg-[#1a3c34] text-white">
+                <Gift className="size-7" />
+              </div>
+              <div className="min-w-0">
+                <p className="text-[10px] font-semibold uppercase tracking-[0.2em] text-foreground/40">{t("group_landing_reward_eyebrow")}</p>
+                <h2 className="mt-1 text-2xl font-semibold tracking-[-0.3px] text-foreground">{t("group_landing_reward_title")}</h2>
+                <p className="mt-4 text-xs font-semibold text-foreground/70">{t("group_landing_reward_cond_title")}</p>
+                <ul className="mt-2 space-y-1.5 text-sm text-foreground/75">
+                  <li className="flex items-start gap-2">
+                    <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-[#5a8f7a]" />
+                    {t("group_landing_reward_cond", { count: hostReward.minParticipants })}
+                  </li>
+                  {hostReward.minSubtotal > 0 && (
+                    <li className="flex items-start gap-2">
+                      <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-[#5a8f7a]" />
+                      {t("group_landing_reward_cond_amount", { amount: new Intl.NumberFormat("vi-VN").format(hostReward.minSubtotal) + "đ" })}
+                    </li>
+                  )}
+                </ul>
+                <div className="mt-4 rounded-2xl bg-[#f7f7f7] px-4 py-3">
+                  <p className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
+                    <CupSoda className="size-3.5 text-[#1a3c34]" /> {t("group_host_reward_rules_title")}
+                  </p>
+                  <ol className="mt-2 list-decimal space-y-1 pl-4 text-xs text-foreground/65">
+                    <li>
+                      {hostReward.maxRetailPrice > 0
+                        ? t("group_host_reward_rule_pick", { amount: new Intl.NumberFormat("vi-VN").format(hostReward.maxRetailPrice) + "đ" })
+                        : t("group_host_reward_rule_pick_any")}
+                    </li>
+                    <li>{t("group_host_reward_rule_instant")}</li>
+                    <li>{t("group_host_reward_rule_extra")}</li>
+                    <li>{t("group_host_reward_rule_one")}</li>
+                  </ol>
+                </div>
+              </div>
+            </motion.div>
           </div>
         </section>
       )}

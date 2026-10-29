@@ -4,7 +4,7 @@
 import React, { useEffect, useRef, useState, useCallback, useMemo } from "react";
 import { createPortal } from "react-dom";
 import { useParams } from "next/navigation";
-import { useRouter } from "@/i18n/navigation";
+import { Link, useRouter } from "@/i18n/navigation";
 import { ROUTES } from "@/lib/routes";
 import { motion, AnimatePresence } from "motion/react";
 import { io, Socket } from "socket.io-client";
@@ -17,9 +17,11 @@ import {
   CheckCircle2,
   Clock,
   CloudRainWindIcon,
+  CupSoda,
   Copy,
   Crown,
   FlameIcon,
+  Gift,
   Info,
   Loader2,
   Lock,
@@ -54,9 +56,7 @@ import { useAddressesQuery } from "@/services/order/hooks";
 import { useShippingEstimateQuery, usePublicShippingConfigQuery } from "@/services/shipping/hooks";
 import { useProfileQuery } from "@/services/profile/hooks";
 import { usePublicStoreLocationQuery } from "@/services/store/hooks";
-import { usePublicPointConfigQuery } from "@/services/point/hooks";
 import { CheckoutFulfillmentSection } from "@/app/[locale]/checkout/components/CheckoutFulfillmentSection";
-import { PointsSection } from "@/app/[locale]/checkout/components/PointsSection";
 import { CHECKOUT_TAB } from "@/app/[locale]/checkout/components/checkout-tab";
 import type { DeliveryForm, PickupForm } from "@/app/[locale]/checkout/components/checkout-types";
 import { ShippingFeeTooltip } from "@/components/common/ShippingFeeTooltip";
@@ -75,10 +75,12 @@ import {
   leaveGroupOrder,
   dissolveGroupOrder,
   fetchGroupOrderConfig,
+  setGroupDiscountSharing,
   type GroupOrderState,
   type GroupOrderItem,
   type GroupDiscountTier,
-  setParticipantPoints,
+  type GroupDiscountType,
+  type GroupPricing,
 } from "@/services/group-order/api";
 import { toast } from "sonner";
 import { useLocale, useTranslations } from "next-intl";
@@ -90,6 +92,7 @@ import { StoreClosedDialog } from "@/components/common/StoreClosedDialog";
 import { fetchGroupChatMessages, sendGroupChatMessage } from "@/services/chat/api";
 import { ChatBubble } from "@/components/chat/ChatBubble";
 import { OverflowPills } from "@/components/common/OverflowPills";
+import { DiscountSharingCard } from "./DiscountSharingCard";
 
 const SESSION_KEY = (token: string) => `group_order_session_${token}`;
 const PARTICIPANT_KEY = (token: string) => `group_order_participant_${token}`;
@@ -126,11 +129,6 @@ async function detectDuplicateTab(token: string): Promise<boolean> {
 
 function fmtVnd(n: number) {
   return new Intl.NumberFormat("vi-VN").format(Math.round(n)) + "đ";
-}
-
-function resolveDiscount(participantCount: number, tiers: GroupDiscountTier[]): number {
-  const sorted = [...tiers].sort((a, b) => b.minParticipants - a.minParticipants);
-  return sorted.find((t) => participantCount >= t.minParticipants)?.discountPercent ?? 0;
 }
 
 function StatusBadge({ status }: { status: GroupOrderState["status"] }) {
@@ -491,12 +489,14 @@ function ParticipantRow({
   editSavingProductId,
   isKicking,
   cardMode,
-  pointDiscount,
   onConfirmPaid,
   onKick,
   onOpenPicker,
   onRemoveItem,
   onEditItem,
+  rewardItemId,
+  rewardAmount = 0,
+  discountShared = true,
 }: {
   participant: GroupOrderState["participants"][0];
   isMe: boolean;
@@ -507,15 +507,20 @@ function ParticipantRow({
   editSavingProductId?: string | null;
   isKicking?: boolean;
   cardMode?: boolean;
-  pointDiscount?: number;
   onConfirmPaid?: (participantId: string) => void;
   onKick?: (participantId: string) => void;
   onOpenPicker?: () => void;
   onRemoveItem?: (productId: string) => void;
   onEditItem?: (productId: string) => void;
+  /** Món đang được tính là ly thưởng 0đ của host. */
+  rewardItemId?: string | null;
+  rewardAmount?: number;
+  /** Chủ trả + tắt chia sẻ: khoản giảm không nằm trong món của từng người nên không hiện ở đây. */
+  discountShared?: boolean;
 }) {
   const locale = useLocale();
   const t = useTranslations();
+  const saved = (participant.hostRewardShare ?? 0) + (discountShared ? participant.groupDiscountShare : 0);
   // cash is auto-confirmed (collected by shipper); bank_transfer is auto-confirmed via webhook
   const canConfirm =
     groupStatus === "locked" &&
@@ -558,10 +563,13 @@ function ParticipantRow({
             </p>
             <p className="text-xs text-foreground/50">
               {participant.items.length} {t('dish')} ·{" "}
-              <span className="text-sm font-bold tabular-nums text-[#1a3c34]">{fmtVnd(participant.subtotal - Number(pointDiscount ?? 0))}</span>
-              {!!pointDiscount && pointDiscount > 0 && (
-                <span className="ml-1.5 inline-flex items-center rounded-full bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-700 ring-1 ring-amber-200">
-                  -{fmtVnd(pointDiscount)} {t("points_label")}
+              {saved > 0 && (
+                <span className="mr-1 text-xs tabular-nums text-foreground/40 line-through">{fmtVnd(participant.subtotal)}</span>
+              )}
+              <span className="text-sm font-bold tabular-nums text-[#1a3c34]">{fmtVnd(participant.subtotal - saved)}</span>
+              {saved > 0 && (
+                <span className="ml-1.5 inline-flex items-center rounded-full bg-emerald-50 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700 ring-1 ring-emerald-200">
+                  -{fmtVnd(saved)}
                 </span>
               )}
             </p>
@@ -644,6 +652,7 @@ function ParticipantRow({
               .filter((o) => o.label);
             const toppingTotal = item.toppings?.reduce((s, t) => s + t.price, 0) ?? 0;
             const lineTotal = (item.unitPrice + toppingTotal) * item.quantity;
+            const isReward = !!rewardItemId && item.id === rewardItemId && rewardAmount > 0;
             const canRemove = isMe && groupStatus === "collecting" && !participant.isReady;
             const isRemoving = removingProductId === item.productId;
             const isSaving = editSavingProductId === item.productId;
@@ -682,10 +691,25 @@ function ParticipantRow({
                     <p className="text-sm font-semibold leading-snug text-foreground">
                       {displayName}
                     </p>
-                    <p className="shrink-0 text-sm font-bold tabular-nums text-[#1a3c34]">
-                      {fmtVnd(lineTotal)}
-                    </p>
+                    {isReward ? (
+                      <p className="flex shrink-0 flex-col items-end leading-tight">
+                        <span className="text-[11px] tabular-nums text-foreground/40 line-through">{fmtVnd(lineTotal)}</span>
+                        <span className="text-sm font-bold tabular-nums text-emerald-700">{fmtVnd(lineTotal - rewardAmount)}</span>
+                      </p>
+                    ) : (
+                      <p className="shrink-0 text-sm font-bold tabular-nums text-[#1a3c34]">
+                        {fmtVnd(lineTotal)}
+                      </p>
+                    )}
                   </div>
+                  {isReward && (
+                    <span className="mt-1 inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-700 ring-1 ring-emerald-200">
+                      <Gift className="size-3" />
+                      {item.quantity > 1
+                        ? t("group_reward_item_badge_one", { amount: fmtVnd(rewardAmount) })
+                        : t("group_reward_item_badge", { amount: fmtVnd(rewardAmount) })}
+                    </span>
+                  )}
 
                   {(resolvedOptions.length > 0 || (item.toppings && item.toppings.length > 0) || item.note) && (
                     <div className="mt-1.5 space-y-1.5">
@@ -766,18 +790,16 @@ function ParticipantRow({
 
 // ── DiscountBanner ────────────────────────────────────────────────────────────
 
-function DiscountBanner({
-  participantCount,
-  tiers,
-}: {
-  participantCount: number;
-  tiers: GroupDiscountTier[];
-}) {
+function tierValueLabel(tier: { discountType: GroupDiscountType; discountValue: number }) {
+  return tier.discountType === "percent" ? `-${tier.discountValue}%` : `-${fmtVnd(tier.discountValue)}`;
+}
+
+/** Hiển thị thuần dữ liệu backend (`state.pricing`) — không tự tính giảm giá ở client. */
+function DiscountBanner({ pricing, tiers }: { pricing: GroupPricing; tiers: GroupDiscountTier[] }) {
   const t = useTranslations();
-  if (tiers.length === 0) return null;
-  const sorted = [...tiers].sort((a, b) => a.minParticipants - b.minParticipants);
-  const current = resolveDiscount(participantCount, tiers);
-  const next = sorted.find((tier) => tier.minParticipants > participantCount);
+  if (tiers.length === 0 && !pricing.appliedTier) return null;
+  const sorted = [...tiers].sort((a, b) => a.minParticipants - b.minParticipants || a.minSubtotal - b.minSubtotal);
+  const next = pricing.nextTier;
 
   return (
     <div className="rounded-2xl border border-dashed border-[#1a3c34]/30 bg-gradient-to-br from-[#f0faf6] to-white px-4 py-3">
@@ -786,31 +808,179 @@ function DiscountBanner({
           <Zap className="size-4 text-[#1a3c34]" />
           <span className="text-sm font-semibold text-[#1a3c34]">{t("group_discount_title")}</span>
         </div>
-        {current > 0 ? (
+        {pricing.groupDiscount > 0 ? (
           <span className="rounded-full bg-[#1a3c34] px-3 py-0.5 text-xs font-bold text-white">
-            {t("group_discount_active", { pct: current })}
-          </span>
-        ) : next ? (
-          <span className="text-xs text-foreground/60">
-            {t("group_add_for_tier", { need: next.minParticipants - participantCount, pct: next.discountPercent })}
+            {t("group_saved_amount", { amount: fmtVnd(pricing.groupDiscount) })}
           </span>
         ) : null}
       </div>
-      {tiers.length > 0 && (
+      {next && (
+        <p className="mt-1.5 text-xs text-foreground/60">
+          {next.missingParticipants > 0 && next.missingSubtotal > 0
+            ? t("group_next_tier_both", { count: next.missingParticipants, amount: fmtVnd(next.missingSubtotal), value: tierValueLabel(next) })
+            : next.missingParticipants > 0
+              ? t("group_next_tier_people", { count: next.missingParticipants, value: tierValueLabel(next) })
+              : t("group_next_tier_amount", { amount: fmtVnd(next.missingSubtotal), value: tierValueLabel(next) })}
+        </p>
+      )}
+      {pricing.groupDiscount > 0 && (
+        <p className="mt-1 text-[11px] text-emerald-700">
+          {pricing.discountShared ? t("group_discount_allocated") : t("group_discount_host_keeps")}
+        </p>
+      )}
+      {sorted.length > 0 && (
         <div className="mt-2.5 flex flex-wrap gap-2">
           {sorted.map((tier) => (
             <div
-              key={tier.minParticipants}
-              className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ring-1 ${participantCount >= tier.minParticipants
+              key={tier.id}
+              className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ring-1 ${pricing.appliedTier?.id === tier.id
                 ? "bg-[#1a3c34] text-white ring-[#1a3c34]"
                 : "bg-white text-foreground/50 ring-black/10"
                 }`}
             >
-              {tier.minParticipants}+ {t("group_people")}: -{tier.discountPercent}%
+              {tier.minSubtotal > 0
+                ? t("group_tier_chip_amount", { count: tier.minParticipants, amount: fmtVnd(tier.minSubtotal) })
+                : t("group_tier_chip", { count: tier.minParticipants })}
+              : {tierValueLabel(tier)}
             </div>
           ))}
         </div>
       )}
+    </div>
+  );
+}
+
+// ── HostRewardCard ────────────────────────────────────────────────────────────
+
+function RewardProgress({ label, current, target, format }: { label: string; current: number; target: number; format: (n: number) => string }) {
+  const done = current >= target;
+  const pct = target > 0 ? Math.min(100, Math.round((current / target) * 100)) : 100;
+  return (
+    <div className="space-y-1.5">
+      <div className="flex items-center justify-between gap-2 text-xs">
+        <span className="flex items-center gap-1.5 font-medium text-foreground/75">
+          {done ? <CheckCircle2 className="size-3.5 text-emerald-600" /> : <span className="size-3.5 rounded-full border-2 border-black/15" />}
+          {label}
+        </span>
+        <span className={`tabular-nums font-semibold ${done ? "text-emerald-700" : "text-foreground/60"}`}>
+          {format(current)} / {format(target)}
+        </span>
+      </div>
+      <div className="h-1.5 overflow-hidden rounded-full bg-black/6">
+        <div className={`h-full rounded-full transition-all duration-500 ${done ? "bg-emerald-500" : "bg-[#1a3c34]"}`} style={{ width: `${pct}%` }} />
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Ly thưởng chủ nhóm áp dụng ngay trong đơn: mọi số liệu (điều kiện, ly được chọn, số tiền)
+ * lấy từ backend (`pricing.hostReward`) — UI chỉ hiển thị.
+ */
+function HostRewardCard({
+  pricing,
+  isHost,
+  status,
+  canPick,
+  onPick,
+}: {
+  pricing: GroupPricing;
+  isHost: boolean;
+  status: GroupOrderState["status"];
+  canPick: boolean;
+  onPick: () => void;
+}) {
+  const t = useTranslations();
+  const r = pricing.hostReward;
+  if (!r.enabled) return null;
+  const cap = r.maxRetailPrice > 0 ? fmtVnd(r.maxRetailPrice) : null;
+  const needsDrink = r.eligible && !r.applied && !r.limitReached;
+
+  const title = r.applied
+    ? isHost
+      ? t("group_host_reward_applied_host", { amount: fmtVnd(r.amount) })
+      : t("group_host_reward_applied_member")
+    : r.limitReached
+      ? t("group_host_reward_limit_reached")
+      : r.eligible
+        ? isHost
+          ? t("group_host_reward_pick_host")
+          : t("group_host_reward_eligible_member")
+        : t("group_host_reward_headline");
+
+  return (
+    <div className={`overflow-hidden rounded-3xl border bg-white shadow-[0_4px_20px_-8px_rgba(0,0,0,0.1)] ${r.applied ? "border-emerald-200" : "border-black/6"}`}>
+      <div className={`flex items-start gap-3 px-5 py-4 ${r.applied ? "bg-gradient-to-br from-emerald-50 to-white" : "bg-gradient-to-br from-[#f7f7f7] to-white"}`}>
+        <div className={`flex size-11 shrink-0 items-center justify-center rounded-full ${r.applied ? "bg-emerald-600 text-white" : "bg-[#1a3c34]/8 text-[#1a3c34]"}`}>
+          <Gift className="size-5" />
+        </div>
+        <div className="min-w-0 flex-1">
+          <p className="text-[10px] font-semibold uppercase tracking-[0.2em] text-muted">{t("group_host_reward_eyebrow")}</p>
+          <p className="mt-0.5 text-base font-semibold text-foreground">{title}</p>
+          {!r.eligible && (
+            <p className="mt-0.5 text-xs text-foreground/60">
+              {r.missingParticipants > 0 && r.missingSubtotal > 0
+                ? t("group_host_reward_need_both", { count: r.missingParticipants, amount: fmtVnd(r.missingSubtotal) })
+                : r.missingParticipants > 0
+                  ? t("group_host_reward_need_people", { count: r.missingParticipants })
+                  : t("group_host_reward_need_amount", { amount: fmtVnd(r.missingSubtotal) })}
+            </p>
+          )}
+          {needsDrink && isHost && cap && (
+            <p className="mt-0.5 text-xs text-foreground/60">{t("group_host_reward_pick_hint", { amount: cap })}</p>
+          )}
+        </div>
+        {r.applied && (
+          <span className="shrink-0 rounded-full bg-emerald-600 px-2.5 py-1 text-xs font-bold tabular-nums text-white">
+            -{fmtVnd(r.amount)}
+          </span>
+        )}
+      </div>
+
+      <div className="space-y-4 px-5 py-4">
+        {!r.applied && (
+          <div className="space-y-3">
+            <RewardProgress
+              label={t("group_host_reward_cond_people")}
+              current={pricing.eligibleParticipantCount}
+              target={r.minParticipants}
+              format={(n) => String(n)}
+            />
+            {r.minSubtotal > 0 && (
+              <RewardProgress
+                label={t("group_host_reward_cond_amount")}
+                current={pricing.itemsSubtotal}
+                target={r.minSubtotal}
+                format={fmtVnd}
+              />
+            )}
+          </div>
+        )}
+
+        <div className="rounded-2xl bg-[#f7f7f7] px-4 py-3">
+          <p className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
+            <CupSoda className="size-3.5 text-[#1a3c34]" /> {t("group_host_reward_rules_title")}
+          </p>
+          <ol className="mt-2 list-decimal space-y-1 pl-4 text-xs text-foreground/65">
+            <li>{cap ? t("group_host_reward_rule_pick", { amount: cap }) : t("group_host_reward_rule_pick_any")}</li>
+            <li>{t("group_host_reward_rule_instant")}</li>
+            <li>{t("group_host_reward_rule_extra")}</li>
+            <li>{t("group_host_reward_rule_one")}</li>
+          </ol>
+        </div>
+
+        {isHost && needsDrink && canPick && status === "collecting" && (
+          <button
+            type="button"
+            onClick={onPick}
+            className="inline-flex h-11 w-full items-center justify-center gap-1.5 rounded-full bg-[#1a3c34] px-6 text-[15px] font-semibold text-white transition-opacity hover:opacity-90"
+          >
+            <CupSoda className="size-4" />
+            {t("group_host_reward_pick_cta")}
+          </button>
+        )}
+        {!isHost && <p className="text-[11px] text-foreground/50">{t("group_host_reward_member_note")}</p>}
+      </div>
     </div>
   );
 }
@@ -882,13 +1052,11 @@ function ShareLinkBox({ token: _token }: { token: string }) {
 
 type ShareBreakdown = {
   subtotal: number;
-  discountPct: number;
   discountAmt: number;
   shippingShare: number;
   isHostPaysShipping: boolean;
   isHost: boolean;
   total: number;
-  pointDiscount: number;
 };
 
 function ShareBreakdownPopup({ bd }: { bd: ShareBreakdown }) {
@@ -947,7 +1115,7 @@ function ShareBreakdownPopup({ bd }: { bd: ShareBreakdown }) {
           </span>
           {bd.discountAmt > 0 && (
             <span className="flex justify-between">
-              <span className="text-foreground/55">{t("group_split_discount_pct", { pct: bd.discountPct })}</span>
+              <span className="text-foreground/55">{t("group_split_discount_share")}</span>
               <span className="tabular-nums text-emerald-600">-{fmtVnd(bd.discountAmt)}</span>
             </span>
           )}
@@ -969,12 +1137,6 @@ function ShareBreakdownPopup({ bd }: { bd: ShareBreakdown }) {
               <span className="tabular-nums">+{fmtVnd(bd.shippingShare)}</span>
             </span>
           ) : null}
-          {bd.pointDiscount > 0 && (
-            <span className="flex justify-between">
-              <span className="text-foreground/55">{t("group_point_discount")}</span>
-              <span className="tabular-nums text-emerald-600">-{fmtVnd(bd.pointDiscount)}</span>
-            </span>
-          )}
         </span>,
         document.body,
       )}
@@ -1088,7 +1250,7 @@ export function GroupOrderPageShell() {
     try {
       const [go, cfg] = await Promise.all([
         fetchGroupOrder(token),
-        fetchGroupOrderConfig().catch(() => ({ id: "default", isEnabled: true, discountTiers: [], limitParticipants: 0 })),
+        fetchGroupOrderConfig().catch(() => ({ isEnabled: true, expiryMinutes: 120, discountTiers: [], limitParticipants: 0 })),
       ]);
       setState(go);
       prevParticipantIdsRef.current = new Set(go.participants.map((p) => p.id));
@@ -1489,143 +1651,37 @@ export function GroupOrderPageShell() {
     }
   }, [isHost, state?.status, state?.shippingFeeMode, sessionToken, token, localType, localShowNewForm, localSelectedAddressId, localDeliveryForm, localShippingFee, localShippingIsOutOfRange, t]);
 
-  // ── Points ──
-  const [pointsToUse, setPointsToUse] = useState(0);
-  const pointsHydratedRef = useRef(false);
-  const { data: pointConfig } = usePublicPointConfigQuery();
-  const pointBalance = profile?.availablePoints ?? 0;
-  const pointRate = pointConfig?.pointRate ?? 0;
-  const [syncingPoints, setSyncingPoints] = useState(false);
-
-  // Base tính điểm (khớp BE): per-participant = phần của mình sau giảm giá nhóm
-  const pointsBaseSubtotal = useMemo(() => {
-    if (!state || !me) return 0;
-    const active = state.participants.filter((p) => p.items.length > 0).length;
-    const pct = resolveDiscount(active, config);
-
-    if (state.paymentMode === "host_pays") {
-      const groupSub = state.participants.reduce((s, p) => s + p.subtotal, 0);
-      return groupSub - Math.round((groupSub * pct) / 100);
-    }
-
-    const sub = me.subtotal ?? 0;
-    return sub - Math.round((sub * pct) / 100);
-  }, [state, config, me]);
-
-  const maxUsablePoints = useMemo(() => {
-    if (!pointConfig || pointConfig.pointRate <= 0) return pointBalance;
-    const maxMoney = pointsBaseSubtotal * (pointConfig.maxUsagePercent / 100);
-    return Math.max(0, Math.min(pointBalance, Math.floor(maxMoney / pointConfig.pointRate)));
-  }, [pointConfig, pointsBaseSubtotal, pointBalance]);
-
-
-  const canUsePoints =
-    state?.status === "collecting" &&
-    !!me?.userId &&
-    (state?.paymentMode === "split" || (state?.paymentMode === "host_pays" && isHost));
-
-  const canEditPoints = canUsePoints;
-
-  const effectivePoints = canEditPoints
-    ? Math.min(pointsToUse, maxUsablePoints)
-    : me?.pointsReserved ?? 0;
-
-  const hasUnsyncedPoints = canEditPoints && effectivePoints !== (me?.pointsToUse ?? 0);
-  const hasAppliedPoints = (me?.pointsToUse ?? 0) > 0;
-
-
-  const getConfirmedPointDiscount = useCallback(
-    (p: GroupOrderState["participants"][0]): number => {
-      if (!p.userId) return 0;
-      if (state?.status === "collecting") {
-        return (p.pointsToUse ?? 0) * pointRate;
-      }
-      return p.pointDiscountAmount ?? 0; // đã lock: dùng số tiền server đã chốt
-    },
-    [state?.status, pointRate],
-  );
-
-
-  const groupPointDiscount = useMemo(() => {
-    if (!state) return 0;
-    return state.participants
-      .filter((p) => p.userId && p.items.length > 0)
-      .reduce((sum, p) => sum + getConfirmedPointDiscount(p), 0);
-  }, [state, getConfirmedPointDiscount]);
-
-  useEffect(() => {
-    if (!pointConfig || !profile) return;
-    setPointsToUse((p) => Math.min(p, maxUsablePoints));
-  }, [pointConfig, profile, maxUsablePoints]);
-
-  // Khôi phục số điểm đã lưu trên server (F5 / vào lại)
-  useEffect(() => {
-    if (!me || pointsHydratedRef.current) return;
-    pointsHydratedRef.current = true;
-    if (me.pointsToUse > 0) setPointsToUse(me.pointsToUse);
-  }, [me]);
-
   const weatherFee =
     isHost && state?.status === "collecting"
       ? (localShippingEstimate?.weatherSurchargeFee ?? 0)
       : (shippingConfig?.weatherSurchargeActive ? shippingConfig.weatherSurchargeFee : 0);
 
-
-  const handleTogglePoints = useCallback(async () => {
-    if (!canEditPoints || !sessionToken) return;
-    setSyncingPoints(true);
+  // Phần của mình — lấy nguyên từ bảng giá backend (đơn nhóm không dùng điểm UjCha).
+  const [sharingBusy, setSharingBusy] = useState(false);
+  const handleToggleSharing = useCallback(async (enabled: boolean) => {
+    if (!sessionToken) return;
+    setSharingBusy(true);
     try {
-      if (hasUnsyncedPoints) {
-        const ns = await setParticipantPoints(token, sessionToken, effectivePoints);
-        setState(ns);
-        const updatedMe = ns.participants.find((p) => p.id === me?.id);
-        const appliedPoints = updatedMe?.pointsToUse ?? 0;
-        if (appliedPoints !== effectivePoints) {
-          setPointsToUse(appliedPoints);
-          toast.success(t("group_points_adjusted_toast", { points: appliedPoints }));
-        } else {
-          toast.success(t("group_points_confirmed_toast"));
-        }
-      } else if (hasAppliedPoints) {
-        const ns = await setParticipantPoints(token, sessionToken, 0);
-        setState(ns);
-        setPointsToUse(0);
-        toast.success(t("group_points_cancelled_toast"));
-      }
-    } catch (e: unknown) {
-      const err = e as { response?: { data?: { message?: string | string[] } } };
-      const msg = err?.response?.data?.message ?? "Có lỗi xảy ra.";
+      setState(await setGroupDiscountSharing(token, sessionToken, enabled));
+    } catch (err) {
+      const msg = (err as { response?: { data?: { message?: string | string[] } } })?.response?.data?.message ?? "Có lỗi xảy ra.";
       toast.error(typeof msg === "string" ? msg : msg.join(", "));
     } finally {
-      setSyncingPoints(false);
+      setSharingBusy(false);
     }
-  }, [canEditPoints, sessionToken, hasUnsyncedPoints, hasAppliedPoints, effectivePoints, me?.id, token, t]);
+  }, [sessionToken, token]);
 
-  // Per-participant amount for split mode (discount proportional, shipping per shippingFeeMode)
   const myAmountBreakdown = useMemo(() => {
     if (!state || !me || state.paymentMode !== "split" || me.items.length === 0) return null;
-    const activeCount = state.participants.filter((p) => p.items.length > 0).length;
-    const discountPct = resolveDiscount(activeCount, config);
-    const discountAmt = Math.round(me.subtotal * discountPct / 100);
-    const shippingShare = Math.round(shippingFeeMode === "host_pays"
-      ? (isHost ? state.shippingFee : 0)
-      : (activeCount > 0 ? state.shippingFee / activeCount : 0));
-    const myPointDiscount = getConfirmedPointDiscount(me);
-    const pointDiscount = me.userId
-      ? Math.min(myPointDiscount, Math.round(me.subtotal - discountAmt + shippingShare))
-      : 0;
     return {
       subtotal: me.subtotal,
-      discountPct,
-      discountAmt,
-      shippingShare,
-      pointDiscount,
+      discountAmt: me.groupDiscountShare,
+      shippingShare: me.shippingShare,
       isHostPaysShipping: shippingFeeMode === "host_pays",
       isHost,
-      total: Math.round(me.subtotal - discountAmt + shippingShare - pointDiscount),
+      total: me.contribution,
     };
-  }, [state, me, config, shippingFeeMode, isHost, getConfirmedPointDiscount]);
-
+  }, [state, me, shippingFeeMode, isHost]);
 
   const handleHostCheckout = useCallback(async () => {
     if (!sessionToken || !state) return;
@@ -1633,7 +1689,7 @@ export function GroupOrderPageShell() {
     setLockLoading(true);
     try {
       if (state.status === "collecting") {
-        await lockGroupOrder(token, sessionToken, effectivePoints);
+        await lockGroupOrder(token, sessionToken);
       }
       const res = await checkoutHostPays(token, sessionToken, paymentType);
       const go = res.groupOrder;
@@ -1653,13 +1709,13 @@ export function GroupOrderPageShell() {
     } finally {
       setLockLoading(false);
     }
-  }, [sessionToken, state, token, router, effectivePoints]);
+  }, [sessionToken, state, token, router]);
 
   const handleSplitCashCheckout = useCallback(async () => {
     if (!sessionToken || !state) return;
     setLockLoading(true);
     try {
-      const res = await checkoutSplitCash(token, sessionToken, effectivePoints);
+      const res = await checkoutSplitCash(token, sessionToken);
       const go = res.groupOrder;
       setState(go);
       if (go.order?.paymentCode) {
@@ -1677,13 +1733,13 @@ export function GroupOrderPageShell() {
     } finally {
       setLockLoading(false);
     }
-  }, [sessionToken, state, token, router, effectivePoints]);
+  }, [sessionToken, state, token, router]);
 
   const handleLockOrder = async () => {
     if (!sessionToken) return;
     setLockLoading(true);
     try {
-      const go = await lockGroupOrder(token, sessionToken, effectivePoints);
+      const go = await lockGroupOrder(token, sessionToken);
       setState(go);
     } catch (e: unknown) {
       const code = extractErrorCode(e);
@@ -1856,9 +1912,8 @@ export function GroupOrderPageShell() {
   const totalItems = state.participants.reduce((s, p) => s + p.items.length, 0);
   const totalAmount = state.participants.reduce((s, p) => s + p.subtotal, 0);
   const activeParticipants = state.participants.filter((p) => p.items.length > 0);
-  const discountPercent = resolveDiscount(activeParticipants.length, config);
-  const discountAmount = Math.round((totalAmount * discountPercent) / 100);
-  const finalAmount = totalAmount - discountAmount + state.shippingFee;
+  const pricing = state.pricing;
+  const discountAmount = pricing.groupDiscount;
 
   const allReady =
     state.participants.length > 1 && state.participants.every((p) => p.isReady);
@@ -2017,10 +2072,6 @@ export function GroupOrderPageShell() {
                     return;
                   }
 
-                  if (hasUnsyncedPoints) {
-                    toast.error(t("group_confirm_points_required"));
-                    return;
-                  }
                   const unconfirmed = state.participants.filter((p) => !p.isReady);
                   if (unconfirmed.length > 0) {
                     setShowLockConfirm(true);
@@ -2049,14 +2100,30 @@ export function GroupOrderPageShell() {
           {/* Left — participants + actions */}
           <div className="flex flex-col gap-4 lg:col-span-2">
             {/* Discount banner */}
-            {config.length > 0 && (
+            {(config.length > 0 || pricing.groupDiscount > 0) && (
               <motion.div
                 initial={{ opacity: 0, y: 10 }}
                 animate={{ opacity: 1, y: 0 }}
                 transition={{ delay: 0.05 }}
               >
-                <DiscountBanner participantCount={activeParticipants.length} tiers={config} />
+                <DiscountBanner pricing={pricing} tiers={state.pricingFinal ? [] : config} />
               </motion.div>
+            )}
+
+            <HostRewardCard
+              pricing={pricing}
+              isHost={isHost}
+              status={state.status}
+              canPick={isHost && !me?.isReady}
+              onPick={() => setShowPicker(true)}
+            />
+
+            {state.paymentMode === "host_pays" && isHost && pricing.groupDiscount > 0 && (
+              <DiscountSharingCard
+                state={state}
+                busy={sharingBusy}
+                onToggle={(enabled) => void handleToggleSharing(enabled)}
+              />
             )}
 
             {/* My actions — pick / ready */}
@@ -2074,13 +2141,7 @@ export function GroupOrderPageShell() {
                 <Button
                   className="flex-1 rounded-full bg-[#1a3c34] py-3 font-semibold text-white"
                   isDisabled={actionLoading || me.items.length === 0}
-                  onPress={() => {
-                    if (hasUnsyncedPoints) {
-                      toast.error(t("group_confirm_points_required"));
-                      return;
-                    }
-                    void withAction(() => markGroupOrderReady(token, sessionToken!));
-                  }}
+                  onPress={() => void withAction(() => markGroupOrderReady(token, sessionToken!))}
                 >
                   <CheckCircle2 className="mr-1 size-4" />
                   {t("group_confirm_ready")}
@@ -2136,7 +2197,6 @@ export function GroupOrderPageShell() {
                           groupStatus={state.status}
                           paymentMode={state.paymentMode}
                           cardMode
-                          pointDiscount={state.paymentMode === "split" ? getConfirmedPointDiscount(p) : undefined}
                           onConfirmPaid={(participantId) =>
                             void withAction(() => confirmParticipantPaid(token, sessionToken!, participantId))
                           }
@@ -2151,6 +2211,9 @@ export function GroupOrderPageShell() {
                           onOpenPicker={() => setShowPicker(true)}
                           onRemoveItem={(productId) => void handleRemoveItem(productId)}
                           onEditItem={(productId) => setEditTargetProductId(productId)}
+                          rewardItemId={p.isHost ? pricing.hostReward.itemId : null}
+                          rewardAmount={p.isHost ? pricing.hostRewardDiscount : 0}
+                          discountShared={pricing.discountShared}
                         />
                       </div>
                     </motion.div>
@@ -2237,7 +2300,7 @@ export function GroupOrderPageShell() {
                     : state.shippingFee;
                   const displayFinalAmount = Math.max(
                     0,
-                    totalAmount - discountAmount - groupPointDiscount + displayShippingFee,
+                    pricing.itemsSubtotal - pricing.hostRewardDiscount - discountAmount + displayShippingFee,
                   );
                   return (
                     <>
@@ -2246,16 +2309,16 @@ export function GroupOrderPageShell() {
                           <span>{t("group_subtotal_n", { count: totalItems })}</span>
                           <span className="tabular-nums font-medium text-foreground">{fmtVnd(totalAmount)}</span>
                         </div>
-                        {discountAmount > 0 && (
+                        {pricing.hostRewardDiscount > 0 && (
                           <div className="flex justify-between text-emerald-700">
-                            <span>{t("group_group_discount", { pct: discountPercent })}</span>
-                            <span className="tabular-nums font-medium">-{fmtVnd(discountAmount)}</span>
+                            <span className="flex items-center gap-1"><Gift className="size-3.5" />{t("group_host_reward_line")}</span>
+                            <span className="tabular-nums font-medium">-{fmtVnd(pricing.hostRewardDiscount)}</span>
                           </div>
                         )}
-                        {groupPointDiscount > 0 && (
+                        {discountAmount > 0 && (
                           <div className="flex justify-between text-emerald-700">
-                            <span>{t("group_point_discount")}</span>
-                            <span className="tabular-nums font-medium">-{fmtVnd(groupPointDiscount)}</span>
+                            <span>{t("group_group_discount_label")}</span>
+                            <span className="tabular-nums font-medium">-{fmtVnd(discountAmount)}</span>
                           </div>
                         )}
                         {(displayShippingFee > 0 || (isHost && state.status === "collecting" && localType === "delivery")) && (
@@ -2349,61 +2412,6 @@ export function GroupOrderPageShell() {
                 myId={me?.id}
               />
             )}
-            {/* Points — auth only, collecting state */}
-            {canUsePoints && pointBalance > 0 && (
-              <div className="space-y-3 rounded-3xl border border-black/6 bg-white p-5 shadow-[0_4px_20px_-8px_rgba(0,0,0,0.08)]">
-                <p className="text-[10px] font-semibold uppercase tracking-[0.2em] text-muted">
-                  {t("points_label")}
-                </p>
-                {canEditPoints && (
-                  <>
-                    <PointsSection
-                      pointBalance={pointBalance}
-                      pointConfig={pointConfig ?? undefined}
-                      subtotal={pointsBaseSubtotal}
-                      pointsToUse={pointsToUse}
-                      onChange={setPointsToUse}
-                    />
-                    {hasUnsyncedPoints && hasAppliedPoints && (
-                      <p className="text-center text-[11px] text-amber-600">
-                        {t("group_points_changed_reconfirm_hint")}
-                      </p>
-                    )}
-                    {hasUnsyncedPoints ? (
-                      <button
-                        type="button"
-                        disabled={syncingPoints}
-                        onClick={() => void handleTogglePoints()}
-                        className="flex h-10 w-full items-center justify-center gap-2 rounded-full bg-[#1a3c34] text-sm font-semibold text-white transition-colors hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-60"
-                      >
-                        {syncingPoints ? <Loader2 className="size-4 animate-spin" /> : <Check className="size-4" />}
-                        {syncingPoints ? t("group_confirming_points") : t("group_confirm_points_btn")}
-                      </button>
-                    ) : hasAppliedPoints ? (
-                      <button
-                        type="button"
-                        disabled={syncingPoints}
-                        onClick={() => void handleTogglePoints()}
-                        className="flex h-10 w-full items-center justify-center gap-2 rounded-full bg-red-50 text-sm font-semibold text-red-600 ring-1 ring-red-200 transition-colors hover:bg-red-100 disabled:cursor-not-allowed disabled:opacity-60"
-                      >
-                        {syncingPoints ? <Loader2 className="size-4 animate-spin" /> : <X className="size-4" />}
-                        {syncingPoints ? t("group_cancelling_points") : t("group_cancel_points_btn")}
-                      </button>
-                    ) : (
-                      <button
-                        type="button"
-                        disabled
-                        className="flex h-10 w-full cursor-not-allowed items-center justify-center gap-2 rounded-full bg-surface-card text-sm font-semibold text-foreground/40"
-                      >
-                        <CheckCircle2 className="size-4" />
-                        {t("group_points_not_applied")}
-                      </button>
-                    )}
-                  </>
-                )}
-              </div>
-            )}
-
             {/* Fulfillment form — host only, collecting state */}
             {isHost && state.status === "collecting" && (
               <motion.div
@@ -2587,11 +2595,6 @@ export function GroupOrderPageShell() {
                       type="button"
                       disabled={lockLoading}
                       onClick={() => {
-                        if (hasUnsyncedPoints) {
-                          toast.error(t("group_confirm_points_required"));
-                          setShowLockConfirm(false);
-                          return;
-                        }
                         setShowLockConfirm(false);
                         if (state.paymentMode === "split" && (state.paymentType ?? "cash") === "cash") {
                           void handleSplitCashCheckout();

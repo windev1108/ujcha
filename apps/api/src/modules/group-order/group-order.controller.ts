@@ -4,28 +4,35 @@ import {
   Get,
   HttpCode,
   Param,
+  ParseUUIDPipe,
   Patch,
   Post,
   Put,
+  Query,
   Req,
+  Res,
   UseGuards,
 } from '@nestjs/common';
+import type { Response } from 'express';
 import { ApiTags } from '@nestjs/swagger';
 import { JwtAuthGuard } from '../auth/jwt.guard';
 import { OptionalJwtAuthGuard } from '../auth/optional-jwt.guard';
 import { GroupOrderGateway } from './group-order.gateway';
 import { GroupOrderService } from './group-order.service';
+import { GroupCollectionService } from './group-collection.service';
 import {
+  ConfirmCollectionEntryDto,
   ConfirmPaidDto,
   CreateGroupOrderDto,
   JoinGroupOrderDto,
   KickParticipantDto,
   LockGroupOrderDto,
+  OpenCollectionDto,
+  PublishCollectionSheetDto,
   PaymentActionDto,
   SessionActionDto,
+  SetDiscountSharingDto,
   SetFulfillmentDto,
-  SetParticipantPointsDto,
-  UpdateGroupOrderConfigDto,
   UpdateItemsDto,
 } from './dto/group-order.dto';
 
@@ -35,6 +42,7 @@ export class GroupOrderController {
   constructor(
     private readonly service: GroupOrderService,
     private readonly gateway: GroupOrderGateway,
+    private readonly collections: GroupCollectionService,
   ) {}
 
   @UseGuards(JwtAuthGuard)
@@ -50,23 +58,15 @@ export class GroupOrderController {
     return result;
   }
 
+  @UseGuards(JwtAuthGuard)
+  @Get('me/payout-profile')
+  getPayoutProfile(@Req() req: any) {
+    return this.collections.getPayoutProfile(req.user.userId as string);
+  }
+
   @Get(':token')
   getState(@Param('token') token: string) {
     return this.service.findByToken(token);
-  }
-
-  @Patch(':token/points')
-  async setMyPoints(
-    @Param('token') token: string,
-    @Body() dto: SetParticipantPointsDto,
-  ) {
-    const state = await this.service.setMyPoints(
-      token,
-      dto.sessionToken,
-      dto.pointsToUse,
-    );
-    this.gateway.broadcast(token, state);
-    return state;
   }
 
   @UseGuards(OptionalJwtAuthGuard)
@@ -114,11 +114,7 @@ export class GroupOrderController {
   @Post(':token/lock')
   @HttpCode(200)
   async lock(@Param('token') token: string, @Body() dto: LockGroupOrderDto) {
-    const state = await this.service.lock(
-      token,
-      dto.sessionToken,
-      dto.pointsToUse,
-    );
+    const state = await this.service.lock(token, dto.sessionToken);
     this.gateway.broadcast(token, state);
     return state;
   }
@@ -257,24 +253,83 @@ export class GroupOrderController {
     const result = await this.service.checkoutSplitCash(
       token,
       dto.sessionToken,
-      dto.pointsToUse,
     );
     this.gateway.broadcast(token, result.groupOrder);
     return result;
   }
 
+  /** Cấu hình công khai; chỉnh sửa chỉ qua /admin/group-orders/config (AdminJwtGuard). */
   @Get('config/discount')
   getConfig() {
-    return this.service.getConfig();
+    return this.service.getPublicConfig();
   }
 
-  @UseGuards(JwtAuthGuard)
-  @Put('config/discount')
-  updateConfig(@Body() dto: UpdateGroupOrderConfigDto) {
-    return this.service.updateConfig({
-      isEnabled: dto.isEnabled,
-      discountTiers: dto.discountTiers,
-      limitParticipants: dto.limitParticipants,
-    });
+  @Post(':token/discount-sharing')
+  @HttpCode(200)
+  async setDiscountSharing(
+    @Param('token') token: string,
+    @Body() dto: SetDiscountSharingDto,
+  ) {
+    await this.service.setDiscountSharing(token, dto.sessionToken, dto.enabled);
+    if (await this.collections.syncEntries(token)) {
+      this.gateway.broadcastCollection(token, await this.collections.get(token));
+    }
+    const state = await this.service.fetchSerializedState(token);
+    this.gateway.broadcast(token, state);
+    return state;
+  }
+
+  @Get(':token/collection')
+  getCollection(@Param('token') token: string) {
+    return this.collections.get(token);
+  }
+
+  @Post(':token/collection')
+  @HttpCode(200)
+  openCollection(@Param('token') token: string, @Body() dto: OpenCollectionDto) {
+    return this.collections.open(token, dto.sessionToken, dto);
+  }
+
+  @Post(':token/collection/entries/:entryId/claim')
+  @HttpCode(200)
+  claimCollectionEntry(
+    @Param('token') token: string,
+    @Param('entryId', ParseUUIDPipe) entryId: string,
+  ) {
+    return this.collections.claim(token, entryId);
+  }
+
+  @Post(':token/collection/entries/:entryId/confirm')
+  @HttpCode(200)
+  confirmCollectionEntry(
+    @Param('token') token: string,
+    @Param('entryId', ParseUUIDPipe) entryId: string,
+    @Body() dto: ConfirmCollectionEntryDto,
+  ) {
+    return this.collections.confirm(token, dto.sessionToken, entryId, dto.paid);
+  }
+
+  @Post(':token/collection/sheet')
+  @HttpCode(200)
+  publishCollectionSheet(
+    @Param('token') token: string,
+    @Body() dto: PublishCollectionSheetDto,
+  ) {
+    return this.collections.publishSheet(token, dto.sessionToken, dto.withQr);
+  }
+
+  @Get(':token/collection/export')
+  async exportCollection(
+    @Param('token') token: string,
+    @Query('sessionToken') sessionToken: string,
+    @Res() res: Response,
+  ) {
+    const { buffer, filename } = await this.collections.exportXlsx(token, sessionToken ?? '');
+    res.setHeader(
+      'Content-Type',
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    );
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    res.send(buffer);
   }
 }

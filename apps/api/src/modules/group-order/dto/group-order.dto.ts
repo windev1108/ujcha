@@ -1,5 +1,6 @@
 import {
   IsArray,
+  IsBoolean,
   IsDateString,
   IsEnum,
   IsIn,
@@ -170,16 +171,6 @@ export class SetFulfillmentDto {
   scheduledDeliveryTime?: string | null;
 }
 
-export class DiscountTierDto {
-  @IsInt()
-  @Min(2)
-  minParticipants: number;
-
-  @IsNumber()
-  @Min(0)
-  discountPercent: number;
-}
-
 export class KickParticipantDto {
   @IsString()
   sessionToken: string;
@@ -188,41 +179,15 @@ export class KickParticipantDto {
   participantId: string;
 }
 
-export class UpdateGroupOrderConfigDto {
-  @IsOptional()
-  isEnabled?: boolean;
-
-  @IsOptional()
-  @IsInt()
-  @Min(5)
-  expiryMinutes?: number;
-
-  @IsOptional()
-  @IsInt()
-  @Min(0)
-  limitParticipants?: number;
-
-  @IsOptional()
-  @IsArray()
-  @ValidateNested({ each: true })
-  @Type(() => DiscountTierDto)
-  discountTiers?: DiscountTierDto[];
-}
-
 export class LockGroupOrderDto extends SessionActionDto {
+  /**
+   * Bỏ qua: đơn nhóm không còn dùng điểm UjCha. Giữ field để client cũ còn cache
+   * không bị chặn bởi forbidNonWhitelisted.
+   */
   @IsOptional()
   @IsInt()
   @Min(0)
   pointsToUse?: number;
-}
-
-export class SetParticipantPointsDto {
-  @IsString()
-  sessionToken: string;
-
-  @IsInt()
-  @Min(0)
-  pointsToUse: number;
 }
 
 export type GroupOrderFull = Prisma.GroupOrderGetPayload<{
@@ -297,4 +262,29 @@ export class AdminListGroupOrdersQueryDto {
   @Min(1)
   @Max(100)
   pageSize?: number;
+}
+
+export class SetDiscountSharingDto extends SessionActionDto {
+  @IsBoolean()
+  enabled: boolean;
+}
+
+export class OpenCollectionDto extends SessionActionDto {
+  @IsString()
+  @MaxLength(40)
+  bankCode: string;
+
+  @IsString()
+  @MaxLength(40)
+  accountNumber: string;
+}
+
+export class ConfirmCollectionEntryDto extends SessionActionDto {
+  @IsBoolean()
+  paid: boolean;
+}
+
+export class PublishCollectionSheetDto extends SessionActionDto {
+  @IsBoolean()
+  withQr: boolean;
 }

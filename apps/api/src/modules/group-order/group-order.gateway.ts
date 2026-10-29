@@ -39,4 +39,8 @@ export class GroupOrderGateway {
   broadcastLeave(token: string, name: string) {
     this.server.to(`room:${token}`).emit('member-left', { name });
   }
+
+  broadcastCollection(token: string, view: unknown) {
+    this.server.to(`room:${token}`).emit('collection-updated', view);
+  }
 }
