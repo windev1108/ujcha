@@ -31,7 +31,6 @@ import {
   PublishCollectionSheetDto,
   PaymentActionDto,
   SessionActionDto,
-  SetDiscountSharingDto,
   SetFulfillmentDto,
   UpdateItemsDto,
 } from './dto/group-order.dto';
@@ -262,21 +261,6 @@ export class GroupOrderController {
   @Get('config/discount')
   getConfig() {
     return this.service.getPublicConfig();
-  }
-
-  @Post(':token/discount-sharing')
-  @HttpCode(200)
-  async setDiscountSharing(
-    @Param('token') token: string,
-    @Body() dto: SetDiscountSharingDto,
-  ) {
-    await this.service.setDiscountSharing(token, dto.sessionToken, dto.enabled);
-    if (await this.collections.syncEntries(token)) {
-      this.gateway.broadcastCollection(token, await this.collections.get(token));
-    }
-    const state = await this.service.fetchSerializedState(token);
-    this.gateway.broadcast(token, state);
-    return state;
   }
 
   @Get(':token/collection')

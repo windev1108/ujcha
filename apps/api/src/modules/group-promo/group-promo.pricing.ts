@@ -202,19 +202,13 @@ function toAppliedTier(t: GroupDiscountTier): AppliedTier {
 }
 
 /**
- * Chia sẻ → phân bổ theo tỷ lệ tiền món (sau ly thưởng) của từng người.
- * Không chia sẻ → cả khoản giảm nằm ở phần host: host trả đơn đã giảm, thành viên
- * hoàn lại host đúng giá món của mình.
+ * Giảm giá nhóm luôn chia theo tỷ lệ tiền món (sau ly thưởng) của từng người, kể cả khi
+ * chủ nhóm trả cả đơn — chủ nhóm không được giữ riêng khoản giảm của cả nhóm.
  */
 export function allocateGroupDiscount(
-  rows: Array<{ isHost: boolean; itemsSubtotal: number; hostRewardShare: number }>,
+  rows: Array<{ itemsSubtotal: number; hostRewardShare: number }>,
   groupDiscount: number,
-  shared: boolean,
 ): number[] {
-  const hostIdx = rows.findIndex((r) => r.isHost);
-  if (!shared && hostIdx >= 0) {
-    return rows.map((_, i) => (i === hostIdx ? groupDiscount : 0));
-  }
   return allocateProportionally(
     groupDiscount,
     rows.map((r) => Math.max(0, r.itemsSubtotal - r.hostRewardShare)),
@@ -222,17 +216,17 @@ export function allocateGroupDiscount(
 }
 
 /**
- * Áp lại chế độ chia sẻ lên bảng giá đã chốt: tổng tiền đơn không đổi, chỉ đổi cách
- * chia giữa host và thành viên — host có thể bật/tắt cả sau khi đặt đơn.
- * Đồng thời bù các trường mà snapshot cũ chưa có.
+ * Chia lại giảm giá nhóm cho bảng giá đã chốt (tổng tiền đơn không đổi) và bù các trường
+ * mà snapshot cũ chưa có. Đơn cũ từng để chủ nhóm giữ toàn bộ khoản giảm cũng được chia đều
+ * lại khi hiển thị.
  */
-export function applyDiscountSharing(pricing: GroupPricing, shared: boolean): GroupPricing {
+export function withSharedGroupDiscount(pricing: GroupPricing): GroupPricing {
   const rows = pricing.participants.map((r) => ({ ...r, hostRewardShare: r.hostRewardShare ?? 0 }));
-  const shares = allocateGroupDiscount(rows, pricing.groupDiscount, shared);
+  const shares = allocateGroupDiscount(rows, pricing.groupDiscount);
+  const { discountShared: _legacy, ...rest } = pricing as GroupPricing & { discountShared?: boolean };
   return {
-    ...pricing,
+    ...rest,
     hostRewardDiscount: pricing.hostRewardDiscount ?? 0,
-    discountShared: shared,
     hostReward: {
       ...pricing.hostReward,
       limitReached: pricing.hostReward.limitReached ?? false,
@@ -260,8 +254,6 @@ export function computeGroupPricing(input: {
   shippingFee: number;
   shippingFeeMode: string;
   now: Date;
-  /** Chế độ chia: split luôn chia sẻ (mỗi người tự trả phần mình). */
-  shareDiscount?: boolean;
   hostRewardCandidates?: HostRewardCandidate[];
   hostRewardLimitReached?: boolean;
   /**
@@ -271,7 +263,6 @@ export function computeGroupPricing(input: {
   fixedGroupDiscount?: number;
 }): GroupPricing {
   const { config, now } = input;
-  const shared = input.shareDiscount ?? true;
   const shippingFee = Math.max(0, Math.round(input.shippingFee));
   const participants = [...input.participants]
     .map((p) => ({ ...p, subtotal: Math.max(0, Math.round(p.subtotal)) }))
@@ -347,13 +338,11 @@ export function computeGroupPricing(input: {
     contribution: 0,
   }));
 
-  return applyDiscountSharing(
-    {
+  return withSharedGroupDiscount({
       eligibleParticipantCount,
       itemsSubtotal,
       groupDiscount,
       hostRewardDiscount,
-      discountShared: shared,
       shippingFee,
       finalAmount: itemsSubtotal - hostRewardDiscount - groupDiscount + shippingFee,
       appliedTier: selected && !isFixed ? toAppliedTier(selected.tier) : null,
@@ -370,7 +359,5 @@ export function computeGroupPricing(input: {
           ),
       hostReward,
       participants: base satisfies ParticipantPricing[],
-    },
-    shared,
-  );
+    });
 }

@@ -1091,7 +1091,7 @@ model GroupOrder {
   /// Bảng giá đã chốt lúc tạo đơn (tier, giảm giá, phân bổ từng thành viên, thưởng host).
   pricingSnapshot       Json?
   groupDiscountAmount   Decimal                     @default(0) @db.Decimal(12, 2)
-  /// Chủ trả: true = giảm giá nhóm chia vào phần món từng thành viên; false = host giữ toàn bộ khoản giảm.
+  /// Không còn dùng: giảm giá nhóm luôn chia theo tiền món của từng người. Giữ cột để không mất dữ liệu cũ.
   shareDiscount         Boolean                     @default(false)
   expiresAt             DateTime
   orderId               String?                     @unique @db.Uuid

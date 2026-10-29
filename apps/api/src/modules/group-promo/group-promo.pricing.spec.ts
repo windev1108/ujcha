@@ -1,7 +1,7 @@
 import { normalizePromoConfig } from './group-promo.config';
 import {
   allocateProportionally,
-  applyDiscountSharing,
+  withSharedGroupDiscount,
   computeGroupPricing,
   selectTier,
 } from './group-promo.pricing';
@@ -249,38 +249,35 @@ describe('group promo pricing', () => {
       participants: people([100_000, 60_000, 40_000]),
       config: config({ tiers: [tier({ id: 't', minParticipants: 3, discountValue: 10 })] }),
       shippingFee: 15_000,
-      shippingFeeMode: 'host_pays',
       now: NOW,
     };
 
-    it('keeps the whole discount on the host when sharing is off', () => {
-      const p = computeGroupPricing({ ...base, shareDiscount: false });
-      expect(p.discountShared).toBe(false);
-      expect(p.participants.map((r) => r.groupDiscountShare)).toEqual([20_000, 0, 0]);
-      expect(p.participants.map((r) => r.contribution)).toEqual([95_000, 60_000, 40_000]);
-      expect(p.participants.reduce((s, r) => s + r.contribution, 0)).toBe(p.finalAmount);
+    it('always spreads the discount over everyone by their items, even when the host pays', () => {
+      for (const shippingFeeMode of ['host_pays', 'split']) {
+        const p = computeGroupPricing({ ...base, shippingFeeMode });
+        expect(p.participants.map((r) => r.groupDiscountShare)).toEqual([10_000, 6_000, 4_000]);
+        expect(p.participants.reduce((s, r) => s + r.contribution, 0)).toBe(p.finalAmount);
+      }
     });
 
-    it('spreads the discount over every member when sharing is on', () => {
-      const p = computeGroupPricing({ ...base, shareDiscount: true });
-      expect(p.participants.map((r) => r.groupDiscountShare)).toEqual([10_000, 6_000, 4_000]);
-      expect(p.participants.map((r) => r.contribution)).toEqual([105_000, 54_000, 36_000]);
-    });
-
-    it('re-splits a placed order snapshot without changing its total, including legacy snapshots', () => {
-      const placed = computeGroupPricing({ ...base, shareDiscount: false });
-      const shared = applyDiscountSharing(placed, true);
-      expect(shared.finalAmount).toBe(placed.finalAmount);
-      expect(shared.participants.map((r) => r.groupDiscountShare)).toEqual([10_000, 6_000, 4_000]);
-
+    it('re-splits an old snapshot where the host had kept the whole discount, without changing the total', () => {
+      const placed = computeGroupPricing({ ...base, shippingFeeMode: 'host_pays' });
       const legacy = JSON.parse(JSON.stringify(placed));
+      legacy.discountShared = false;
+      legacy.participants[0].groupDiscountShare = 20_000;
+      legacy.participants[1].groupDiscountShare = 0;
+      legacy.participants[2].groupDiscountShare = 0;
       delete legacy.hostRewardDiscount;
       delete legacy.hostReward.applied;
       for (const r of legacy.participants) delete r.hostRewardShare;
-      const restored = applyDiscountSharing(legacy, false);
-      expect(restored.hostRewardDiscount).toBe(0);
-      expect(restored.hostReward.applied).toBe(false);
-      expect(restored.participants[0].contribution).toBe(95_000);
+
+      const fixed = withSharedGroupDiscount(legacy);
+      expect(fixed.finalAmount).toBe(placed.finalAmount);
+      expect(fixed.participants.map((r) => r.groupDiscountShare)).toEqual([10_000, 6_000, 4_000]);
+      expect(fixed.participants.map((r) => r.contribution)).toEqual([105_000, 54_000, 36_000]);
+      expect(fixed.hostRewardDiscount).toBe(0);
+      expect(fixed.hostReward.applied).toBe(false);
+      expect(fixed).not.toHaveProperty('discountShared');
     });
   });
 });

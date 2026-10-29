@@ -50,8 +50,6 @@ export interface GroupOrderState {
   type: 'delivery' | 'pickup' | 'table'
   shippingFee: number
   shippingFeeMode: 'split' | 'host_pays'
-  /** Chủ trả: true = giảm giá nhóm chia vào phần từng thành viên. Split luôn true. */
-  shareDiscount: boolean
   note: string | null
   expiresAt: string
   createdAt: string
@@ -82,7 +80,6 @@ export interface GroupPricing {
   itemsSubtotal: number
   groupDiscount: number
   hostRewardDiscount: number
-  discountShared: boolean
   shippingFee: number
   finalAmount: number
   appliedTier: Omit<GroupDiscountTier, 'maxDiscountAmount'> | null
@@ -315,18 +312,6 @@ export async function fetchGroupOrderConfig(): Promise<GroupOrderConfig> {
   return data
 }
 
-export async function setGroupDiscountSharing(
-  token: string,
-  sessionToken: string,
-  enabled: boolean,
-): Promise<GroupOrderState> {
-  const { data } = await api.post<GroupOrderState>(`/group-orders/${token}/discount-sharing`, {
-    sessionToken,
-    enabled,
-  })
-  return data
-}
-
 // ── Phòng thu tiền (chủ trả) ─────────────────────────────────────────────────
 
 export type GroupCollectionEntryStatus = 'pending' | 'claimed' | 'paid'
@@ -350,7 +335,6 @@ export interface GroupCollection {
   accountNumber: string
   accountName: string
   orderPaymentCode: string | null
-  shareDiscount: boolean
   totalAmount: number
   collectedAmount: number
   paidCount: number

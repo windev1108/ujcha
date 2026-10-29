@@ -37,13 +37,11 @@ import {
   fetchMyPayoutProfile,
   openGroupCollection,
   publishGroupCollectionSheet,
-  setGroupDiscountSharing,
   type GroupCollection,
   type GroupCollectionEntry,
   type GroupCollectionView,
   type GroupOrderState,
 } from "@/services/group-order/api";
-import { DiscountSharingCard } from "../../components/DiscountSharingCard";
 
 const SESSION_KEY = (token: string) => `group_order_session_${token}`;
 const PARTICIPANT_KEY = (token: string) => `group_order_participant_${token}`;
@@ -83,7 +81,6 @@ export function CollectRoomShell({ token }: { token: string }) {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [editingBank, setEditingBank] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
-  const [sharingBusy, setSharingBusy] = useState(false);
   const prevEntriesRef = useRef<Map<string, GroupCollectionEntry["status"]>>(new Map());
 
   useEffect(() => {
@@ -166,19 +163,6 @@ export function CollectRoomShell({ token }: { token: string }) {
     },
     [applyView, t],
   );
-
-  const handleToggleSharing = async (enabled: boolean) => {
-    if (!sessionToken) return;
-    setSharingBusy(true);
-    try {
-      setGroup(await setGroupDiscountSharing(token, sessionToken, enabled));
-      applyView(await fetchGroupCollection(token));
-    } catch (err) {
-      toast.error(extractErrorMessage(err) ?? t("collect_error"));
-    } finally {
-      setSharingBusy(false);
-    }
-  };
 
   if (loading) {
     return (
@@ -266,10 +250,6 @@ export function CollectRoomShell({ token }: { token: string }) {
                   void run("sheet", () => publishGroupCollectionSheet(token, sessionToken, withQr));
                 }}
               />
-            )}
-
-            {isHost && group.paymentMode === "host_pays" && group.pricing.groupDiscount > 0 && (
-              <DiscountSharingCard state={group} busy={sharingBusy} onToggle={(v) => void handleToggleSharing(v)} />
             )}
 
             <AnimatePresence mode="wait">

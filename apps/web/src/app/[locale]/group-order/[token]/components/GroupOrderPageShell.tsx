@@ -4,7 +4,7 @@
 import React, { useEffect, useRef, useState, useCallback, useMemo } from "react";
 import { createPortal } from "react-dom";
 import { useParams } from "next/navigation";
-import { Link, useRouter } from "@/i18n/navigation";
+import { useRouter } from "@/i18n/navigation";
 import { ROUTES } from "@/lib/routes";
 import { motion, AnimatePresence } from "motion/react";
 import { io, Socket } from "socket.io-client";
@@ -75,7 +75,6 @@ import {
   leaveGroupOrder,
   dissolveGroupOrder,
   fetchGroupOrderConfig,
-  setGroupDiscountSharing,
   type GroupOrderState,
   type GroupOrderItem,
   type GroupDiscountTier,
@@ -92,7 +91,6 @@ import { StoreClosedDialog } from "@/components/common/StoreClosedDialog";
 import { fetchGroupChatMessages, sendGroupChatMessage } from "@/services/chat/api";
 import { ChatBubble } from "@/components/chat/ChatBubble";
 import { OverflowPills } from "@/components/common/OverflowPills";
-import { DiscountSharingCard } from "./DiscountSharingCard";
 
 const SESSION_KEY = (token: string) => `group_order_session_${token}`;
 const PARTICIPANT_KEY = (token: string) => `group_order_participant_${token}`;
@@ -496,7 +494,6 @@ function ParticipantRow({
   onEditItem,
   rewardItemId,
   rewardAmount = 0,
-  discountShared = true,
 }: {
   participant: GroupOrderState["participants"][0];
   isMe: boolean;
@@ -515,12 +512,10 @@ function ParticipantRow({
   /** Món đang được tính là ly thưởng 0đ của host. */
   rewardItemId?: string | null;
   rewardAmount?: number;
-  /** Chủ trả + tắt chia sẻ: khoản giảm không nằm trong món của từng người nên không hiện ở đây. */
-  discountShared?: boolean;
 }) {
   const locale = useLocale();
   const t = useTranslations();
-  const saved = (participant.hostRewardShare ?? 0) + (discountShared ? participant.groupDiscountShare : 0);
+  const saved = (participant.hostRewardShare ?? 0) + participant.groupDiscountShare;
   // cash is auto-confirmed (collected by shipper); bank_transfer is auto-confirmed via webhook
   const canConfirm =
     groupStatus === "locked" &&
@@ -825,7 +820,7 @@ function DiscountBanner({ pricing, tiers }: { pricing: GroupPricing; tiers: Grou
       )}
       {pricing.groupDiscount > 0 && (
         <p className="mt-1 text-[11px] text-emerald-700">
-          {pricing.discountShared ? t("group_discount_allocated") : t("group_discount_host_keeps")}
+          {t("group_discount_allocated")}
         </p>
       )}
       {sorted.length > 0 && (
@@ -1657,22 +1652,8 @@ export function GroupOrderPageShell() {
       : (shippingConfig?.weatherSurchargeActive ? shippingConfig.weatherSurchargeFee : 0);
 
   // Phần của mình — lấy nguyên từ bảng giá backend (đơn nhóm không dùng điểm UjCha).
-  const [sharingBusy, setSharingBusy] = useState(false);
-  const handleToggleSharing = useCallback(async (enabled: boolean) => {
-    if (!sessionToken) return;
-    setSharingBusy(true);
-    try {
-      setState(await setGroupDiscountSharing(token, sessionToken, enabled));
-    } catch (err) {
-      const msg = (err as { response?: { data?: { message?: string | string[] } } })?.response?.data?.message ?? "Có lỗi xảy ra.";
-      toast.error(typeof msg === "string" ? msg : msg.join(", "));
-    } finally {
-      setSharingBusy(false);
-    }
-  }, [sessionToken, token]);
-
   const myAmountBreakdown = useMemo(() => {
-    if (!state || !me || state.paymentMode !== "split" || me.items.length === 0) return null;
+    if (!state || !me || me.items.length === 0) return null;
     return {
       subtotal: me.subtotal,
       discountAmt: me.groupDiscountShare,
@@ -1911,7 +1892,6 @@ export function GroupOrderPageShell() {
 
   const totalItems = state.participants.reduce((s, p) => s + p.items.length, 0);
   const totalAmount = state.participants.reduce((s, p) => s + p.subtotal, 0);
-  const activeParticipants = state.participants.filter((p) => p.items.length > 0);
   const pricing = state.pricing;
   const discountAmount = pricing.groupDiscount;
 
@@ -2118,14 +2098,6 @@ export function GroupOrderPageShell() {
               onPick={() => setShowPicker(true)}
             />
 
-            {state.paymentMode === "host_pays" && isHost && pricing.groupDiscount > 0 && (
-              <DiscountSharingCard
-                state={state}
-                busy={sharingBusy}
-                onToggle={(enabled) => void handleToggleSharing(enabled)}
-              />
-            )}
-
             {/* My actions — pick / ready */}
             {me && state.status === "collecting" && !me.isReady && (
               <div className="flex gap-1">
@@ -2213,7 +2185,6 @@ export function GroupOrderPageShell() {
                           onEditItem={(productId) => setEditTargetProductId(productId)}
                           rewardItemId={p.isHost ? pricing.hostReward.itemId : null}
                           rewardAmount={p.isHost ? pricing.hostRewardDiscount : 0}
-                          discountShared={pricing.discountShared}
                         />
                       </div>
                     </motion.div>

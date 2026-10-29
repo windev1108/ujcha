@@ -117,11 +117,6 @@ export interface GroupPricing {
   itemsSubtotal: number;
   groupDiscount: number;
   hostRewardDiscount: number;
-  /**
-   * true: giảm giá nhóm chia theo tỷ lệ vào phần món từng thành viên.
-   * false (chủ trả, chưa bật chia sẻ): toàn bộ giảm giá nằm ở phần host.
-   */
-  discountShared: boolean;
   shippingFee: number;
   finalAmount: number;
   appliedTier: AppliedTier | null;

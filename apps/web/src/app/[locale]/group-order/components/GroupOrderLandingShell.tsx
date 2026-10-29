@@ -182,25 +182,27 @@ function PerkCard({ index, icon, eyebrow, title, body, bullets, highlight, child
   );
 }
 
-function ShareSwitchDemo() {
+/** Ví dụ minh hoạ: ưu đãi nhóm chia theo tiền món của từng người. */
+function FairSplitDemo() {
   const t = useTranslations();
-  const [on, setOn] = useState(false);
+  const rows = [
+    { name: "Minh", items: 100_000 },
+    { name: "Lan", items: 60_000 },
+    { name: "Huy", items: 40_000 },
+  ];
   return (
-    <button
-      type="button"
-      role="switch"
-      aria-checked={on}
-      onClick={() => setOn((v) => !v)}
-      className="mt-4 flex w-full items-center justify-between gap-3 rounded-2xl bg-[#f7f7f7] px-4 py-3 text-left"
-    >
-      <span className="min-w-0">
-        <span className="block text-[13px] font-semibold text-foreground">{t("group_share_discount_title")}</span>
-        <span className="block text-xs text-foreground/55">{on ? t("gl_switch_on") : t("gl_switch_off")}</span>
-      </span>
-      <span className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full transition-colors ${on ? "bg-[#1a3c34]" : "bg-black/15"}`}>
-        <span className={`inline-block size-5 rounded-full bg-white shadow transition-transform ${on ? "translate-x-6" : "translate-x-1"}`} />
-      </span>
-    </button>
+    <div className="mt-4 rounded-2xl bg-[#f7f7f7] px-4 py-3">
+      <p className="text-[11px] font-semibold text-foreground/55">{t("gl_fair_demo_title")}</p>
+      <ul className="mt-2 space-y-1.5">
+        {rows.map((r) => (
+          <li key={r.name} className="flex items-center justify-between gap-3 text-[13px]">
+            <span className="font-medium text-foreground">{r.name}</span>
+            <span className="tabular-nums text-foreground/45 line-through">{fmtVnd(r.items)}</span>
+            <span className="ml-auto font-semibold tabular-nums text-emerald-700">-{fmtVnd(r.items * 0.1)}</span>
+          </li>
+        ))}
+      </ul>
+    </div>
   );
 }
 
@@ -471,7 +473,7 @@ export function GroupOrderLandingShell() {
               body={t("gl_perk_share_body")}
               bullets={[t("gl_perk_share_b1"), t("gl_perk_share_b2")]}
             >
-              <ShareSwitchDemo />
+              <FairSplitDemo />
             </PerkCard>
             <PerkCard
               index={2}

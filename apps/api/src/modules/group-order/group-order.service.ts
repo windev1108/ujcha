@@ -45,7 +45,7 @@ import {
   type UpdateGroupOrderSettingsInput,
 } from '../group-promo/group-promo-config.service';
 import {
-  applyDiscountSharing,
+  withSharedGroupDiscount,
   computeGroupPricing,
 } from '../group-promo/group-promo.pricing';
 import type {
@@ -66,7 +66,6 @@ type PricingGroupInput = {
   id: string;
   hostUserId: string;
   paymentMode: string;
-  shareDiscount: boolean;
   participants: Array<{
     id: string;
     isHost: boolean;
@@ -86,10 +85,6 @@ type PricingGroupInput = {
   shippingFeeMode: string;
 };
 
-/** Split: mỗi người tự trả phần mình nên giảm giá luôn được chia. */
-function isDiscountShared(go: { paymentMode: string; shareDiscount: boolean }) {
-  return go.paymentMode === 'split' || go.shareDiscount;
-}
 
 function generateShortToken(): string {
   return randomBytes(9).toString('base64url').slice(0, 12);
@@ -190,7 +185,6 @@ export class GroupOrderService {
       shippingFee: Number(go.shippingFee ?? 0),
       shippingFeeMode: go.shippingFeeMode,
       now: new Date(),
-      shareDiscount: isDiscountShared(go),
       hostRewardCandidates: reward.candidates,
       hostRewardLimitReached: reward.limitReached,
       fixedGroupDiscount,
@@ -272,7 +266,7 @@ export class GroupOrderService {
   private async serialize(go: GroupOrderFull) {
     const snapshot = go.pricingSnapshot as unknown as GroupPricing | null;
     const pricing = snapshot
-      ? applyDiscountSharing(snapshot, isDiscountShared(go))
+      ? withSharedGroupDiscount(snapshot)
       : await this.computePricing(
           go,
           undefined,
@@ -289,7 +283,6 @@ export class GroupOrderService {
       type: go.type,
       shippingFee: go.shippingFee ? Number(go.shippingFee) : 0,
       shippingFeeMode: (go.shippingFeeMode as 'split' | 'host_pays') ?? 'split',
-      shareDiscount: isDiscountShared(go),
       note: go.note,
       expiresAt: go.expiresAt,
       createdAt: go.createdAt,
@@ -1248,41 +1241,6 @@ export class GroupOrderService {
 
     await this.prisma.groupOrder.update({ where: { token }, data });
 
-    const updated = await this.prisma.groupOrder.findUnique({
-      where: { token },
-      include: this.fullInclude(),
-    });
-    return await this.serialize(updated!);
-  }
-
-  /**
-   * Chủ trả: bật = giảm giá nhóm chia vào phần món từng thành viên (thành viên hoàn lại
-   * host ít hơn). Chỉ đổi cách chia, không đổi tổng đơn — nên cho phép cả sau khi đặt.
-   */
-  async setDiscountSharing(token: string, sessionToken: string, enabled: boolean) {
-    const { go, participant } = await this.resolveParticipant(token, sessionToken);
-    if (!participant.isHost) {
-      throw new ForbiddenException({
-        message: 'Chỉ chủ nhóm mới có thể đổi cách chia giảm giá.',
-        code: 'GROUP_ORDER_HOST_ONLY',
-      });
-    }
-    if (go.paymentMode !== 'host_pays') {
-      throw new BadRequestException({
-        message: 'Chế độ chia tiền luôn chia giảm giá cho từng thành viên.',
-        code: 'GROUP_ORDER_SHARE_DISCOUNT_HOST_PAYS_ONLY',
-      });
-    }
-    if (go.status === GroupOrderStatus.cancelled) {
-      throw new BadRequestException({
-        message: 'Đơn nhóm đã hủy.',
-        code: 'GROUP_ORDER_CANCELLED',
-      });
-    }
-    await this.prisma.groupOrder.update({
-      where: { token },
-      data: { shareDiscount: enabled },
-    });
     const updated = await this.prisma.groupOrder.findUnique({
       where: { token },
       include: this.fullInclude(),

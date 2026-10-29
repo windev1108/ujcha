@@ -264,11 +264,6 @@ export class AdminListGroupOrdersQueryDto {
   pageSize?: number;
 }
 
-export class SetDiscountSharingDto extends SessionActionDto {
-  @IsBoolean()
-  enabled: boolean;
-}
-
 export class OpenCollectionDto extends SessionActionDto {
   @IsString()
   @MaxLength(40)
