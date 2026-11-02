@@ -2,6 +2,7 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   HttpCode,
   Patch,
@@ -18,6 +19,7 @@ import { AdminToppingService } from './admin-topping.service';
 import { SetToppingOutOfStockDto } from '../../topping/dto/set-topping-out-of-stock.dto';
 import { SetToppingRecipeDto } from './dto/set-topping-recipe.dto';
 import { RenameToppingDto } from './dto/rename-topping.dto';
+import { DeleteToppingDto } from './dto/delete-topping.dto';
 
 @ApiTags('admin-toppings')
 @ApiBearerAuth('admin-access-token')
@@ -62,5 +64,15 @@ export class AdminToppingController {
   })
   rename(@Body() dto: RenameToppingDto) {
     return this.service.rename(dto);
+  }
+
+  @Delete()
+  @HttpCode(200)
+  @ApiOperation({
+    summary:
+      'Xoá 1 topping toàn shop — gỡ khỏi mọi sản phẩm có topping trùng tên, kèm định lượng & trạng thái hết hàng',
+  })
+  remove(@Body() dto: DeleteToppingDto) {
+    return this.service.remove(dto);
   }
 }

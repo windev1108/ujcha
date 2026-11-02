@@ -2,12 +2,13 @@
 
 import { Button, Card, CardContent, Input, Spinner, Switch } from "@heroui/react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, PackageX, Pencil, Search, X } from "lucide-react";
+import { Check, PackageX, Pencil, Search, Trash2, X } from "lucide-react";
 import { useMemo, useState } from "react";
 
 import { adminKeys } from "@/services/admin/keys";
 import {
   fetchAdminToppings,
+  deleteGlobalTopping,
   renameAdminTopping,
   setAdminToppingOutOfStock,
 } from "@/services/admin/toppings-api";
@@ -57,6 +58,23 @@ export function ToppingsTab() {
     onError: (e: unknown) => {
       const msg = (e as { response?: { data?: { message?: string } } })?.response?.data?.message;
       setRenameError(msg ?? "Đổi tên thất bại — thử lại.");
+    },
+  });
+
+  const [confirmDeleteKey, setConfirmDeleteKey] = useState<string | null>(null);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+
+  const deleteMut = useMutation({
+    mutationFn: (name: string) => deleteGlobalTopping(name),
+    onSuccess: () => {
+      setConfirmDeleteKey(null);
+      if (openKey === confirmDeleteKey) setOpenKey(null);
+      void queryClient.invalidateQueries({ queryKey: adminKeys.toppings });
+      void queryClient.invalidateQueries({ queryKey: ["admin", "products"] });
+    },
+    onError: (e: unknown) => {
+      const msg = (e as { response?: { data?: { message?: string } } })?.response?.data?.message;
+      setDeleteError(msg ?? "Xoá thất bại — thử lại.");
     },
   });
 
@@ -240,8 +258,44 @@ export function ToppingsTab() {
                         <Switch.Thumb />
                       </Switch.Control>
                     </Switch>
+                    <Button
+                      isIconOnly
+                      size="sm"
+                      variant="ghost"
+                      aria-label={`Xoá ${t.name}`}
+                      className="rounded-full text-foreground/40 hover:bg-red-50 hover:text-[#c45c5c]"
+                      onPress={() => { setConfirmDeleteKey(t.nameKey); setDeleteError(null); }}
+                    >
+                      <Trash2 className="size-3.5" />
+                    </Button>
                   </div>
                 </div>
+                {confirmDeleteKey === t.nameKey && (
+                  <div className="flex flex-col gap-2 border-t border-red-100 bg-red-50/60 px-5 py-3 sm:flex-row sm:items-center sm:justify-between">
+                    <div className="min-w-0">
+                      <p className="text-sm font-semibold text-red-700">
+                        Xoá &quot;{t.name}&quot; khỏi {t.productCount} món?
+                      </p>
+                      <p className="text-xs text-red-600/80">
+                        Định lượng và trạng thái hết hàng của topping này cũng bị xoá. Đơn hàng cũ không bị ảnh hưởng. Không thể hoàn tác.
+                      </p>
+                      {deleteError && <p className="mt-1 text-xs font-semibold text-red-700">{deleteError}</p>}
+                    </div>
+                    <div className="flex shrink-0 items-center gap-2">
+                      <Button size="sm" variant="ghost" className="rounded-full" onPress={() => setConfirmDeleteKey(null)}>
+                        Huỷ
+                      </Button>
+                      <Button
+                        size="sm"
+                        className="rounded-full bg-[#c45c5c] font-semibold text-white"
+                        isDisabled={deleteMut.isPending}
+                        onPress={() => deleteMut.mutate(t.name)}
+                      >
+                        {deleteMut.isPending ? <Spinner size="sm" /> : "Xoá khỏi tất cả món"}
+                      </Button>
+                    </div>
+                  </div>
+                )}
                 {openKey === t.nameKey && (
                   <ToppingRecipeEditor
                     key={t.nameKey}

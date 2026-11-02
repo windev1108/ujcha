@@ -35,3 +35,14 @@ export async function renameAdminTopping(
   );
   return data;
 }
+
+/** Gỡ topping (theo tên) khỏi mọi sản phẩm + xoá định lượng & trạng thái hết hàng global. */
+export async function deleteGlobalTopping(
+  name: string,
+): Promise<{ nameKey: string; updatedProducts: number }> {
+  const { data } = await api.delete<{ nameKey: string; updatedProducts: number }>(
+    "/admin/toppings",
+    { data: { name } },
+  );
+  return data;
+}

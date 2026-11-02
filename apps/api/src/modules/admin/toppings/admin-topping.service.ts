@@ -7,6 +7,7 @@ import { SetToppingOutOfStockDto } from '../../topping/dto/set-topping-out-of-st
 import { OOS_TOPPING_KEY } from '../../topping/topping.service';
 import { SetToppingRecipeDto } from './dto/set-topping-recipe.dto';
 import { RenameToppingDto } from './dto/rename-topping.dto';
+import { DeleteToppingDto } from './dto/delete-topping.dto';
 import { findProductIdsByToppingNameKeys } from '../../../helper/topping-recipe';
 import { PricingService } from '../../pricing/pricing.service';
 import { Prisma } from '@prisma/client';
@@ -249,5 +250,53 @@ export class AdminToppingService {
       this.redis.delByPattern('ujcha:products:list:*'),
     ]);
     return { nameKey: newKey, name: newName, updatedProducts: productIds.length };
+  }
+
+  /**
+   * Gỡ topping khỏi MỌI sản phẩm (so khớp nameKey) và dọn cấu hình global đi kèm.
+   * Đơn hàng cũ không bị ảnh hưởng vì đã lưu snapshot topping.
+   */
+  async remove(dto: DeleteToppingDto) {
+    const nameKey = toppingNameKey(dto.name);
+    if (!nameKey) {
+      throw new BadRequestException({
+        message: 'Tên topping không hợp lệ.',
+        code: 'TOPPING_NAME_INVALID',
+      });
+    }
+
+    const products = await this.prisma.product.findMany({
+      select: { id: true, toppings: true },
+    });
+    const touched = products.flatMap((p) => {
+      const arr = Array.isArray(p.toppings)
+        ? (p.toppings as Record<string, unknown>[])
+        : [];
+      const next = arr.filter(
+        (t) => toppingNameKey(String(t?.name ?? '')) !== nameKey,
+      );
+      return next.length !== arr.length ? [{ id: p.id, toppings: next }] : [];
+    });
+
+    await this.prisma.$transaction([
+      ...touched.map((p) =>
+        this.prisma.product.update({
+          where: { id: p.id },
+          data: { toppings: p.toppings as Prisma.InputJsonValue },
+        }),
+      ),
+      this.prisma.globalOutOfStockTopping.deleteMany({ where: { nameKey } }),
+      this.prisma.globalToppingRecipeItem.deleteMany({ where: { nameKey } }),
+    ]);
+
+    const productIds = touched.map((p) => p.id);
+    if (productIds.length) {
+      await this.pricingService.recomputeQuietly({ productIds });
+    }
+    await Promise.all([
+      this.redis.del(OOS_TOPPING_KEY),
+      this.redis.delByPattern('ujcha:products:list:*'),
+    ]);
+    return { nameKey, updatedProducts: productIds.length };
   }
 }
