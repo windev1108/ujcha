@@ -657,6 +657,40 @@ export function OrderDetailShell({ paymentCode }: { paymentCode: string }) {
   function handlePrint() {
     printReceipt(toReceiptOrder(order!, locale), locale);
   }
+  // Thu tiền nhóm: mobile đứng trước danh sách món, desktop nằm ở cột phải (sticky).
+  const collectCard =
+    isGroupOrder && groupOrder?.paymentMode === "host_pays" && groupToken && order.status !== "cancelled" &&
+    groupOrder.participants.some((p) => !p.isHost && p.items.length > 0) && showCollectCard ? (
+    <motion.div
+      initial={{ opacity: 0, y: 14 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ ...revealTransition, delay: 0.16 }}
+      className="rounded-3xl border border-black/6 bg-white p-5 shadow-[0_4px_20px_-8px_rgba(0,0,0,0.1)] sm:p-6"
+    >
+      <div className="flex items-start gap-3">
+        <div className="flex size-11 shrink-0 items-center justify-center rounded-full bg-[#1a3c34] text-white">
+          <Wallet className="size-5" />
+        </div>
+        <div className="min-w-0 flex-1">
+          <p className="text-[10px] font-semibold uppercase tracking-[0.2em] text-muted">{t("collect_eyebrow")}</p>
+          <p className="mt-0.5 text-base font-semibold text-foreground">
+            {isGroupOrderHost ? t("collect_order_cta_title_host") : t("collect_order_cta_title_member")}
+          </p>
+          <p className="mt-0.5 text-sm text-foreground/60">
+            {isGroupOrderHost ? t("collect_order_cta_desc_host") : t("collect_order_cta_desc_member")}
+          </p>
+        </div>
+      </div>
+      <Link
+        href={ROUTES.GROUP_ORDER_COLLECT(groupToken)}
+        className="mt-4 inline-flex h-11 w-full items-center justify-center gap-1.5 rounded-full bg-[#1a3c34] px-6 text-[15px] font-semibold text-white hover:opacity-90 sm:w-auto"
+      >
+        <QrCode className="size-4" />
+        {isGroupOrderHost ? t("collect_order_cta_host") : t("collect_order_cta_member")}
+      </Link>
+    </motion.div>
+  ) : null;
+
   const canReorder = order.status === "completed" || order.status === "cancelled" && !order.isGroupOrder;
 
   return (
@@ -740,7 +774,8 @@ export function OrderDetailShell({ paymentCode }: { paymentCode: string }) {
           </motion.div>
         )}
 
-        <div className="space-y-4">
+        <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_360px] lg:items-start xl:grid-cols-[minmax(0,1fr)_400px] xl:gap-5">
+          <div className="min-w-0 space-y-4">
 
           {/* ── Hero card ─────────────────────────────────────────── */}
           <motion.div
@@ -1453,38 +1488,7 @@ export function OrderDetailShell({ paymentCode }: { paymentCode: string }) {
 
 
 
-          {/* ── Phòng thu tiền: chủ trả → thành viên chuyển khoản trả lại chủ nhóm ── */}
-          {isGroupOrder && groupOrder?.paymentMode === "host_pays" && groupToken && order.status !== "cancelled" &&
-            groupOrder.participants.some((p) => !p.isHost && p.items.length > 0) && showCollectCard && (
-            <motion.div
-              initial={{ opacity: 0, y: 14 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ ...revealTransition, delay: 0.16 }}
-              className="rounded-3xl border border-black/6 bg-white p-5 shadow-[0_4px_20px_-8px_rgba(0,0,0,0.1)] sm:p-6"
-            >
-              <div className="flex items-start gap-3">
-                <div className="flex size-11 shrink-0 items-center justify-center rounded-full bg-[#1a3c34] text-white">
-                  <Wallet className="size-5" />
-                </div>
-                <div className="min-w-0 flex-1">
-                  <p className="text-[10px] font-semibold uppercase tracking-[0.2em] text-muted">{t("collect_eyebrow")}</p>
-                  <p className="mt-0.5 text-base font-semibold text-foreground">
-                    {isGroupOrderHost ? t("collect_order_cta_title_host") : t("collect_order_cta_title_member")}
-                  </p>
-                  <p className="mt-0.5 text-sm text-foreground/60">
-                    {isGroupOrderHost ? t("collect_order_cta_desc_host") : t("collect_order_cta_desc_member")}
-                  </p>
-                </div>
-              </div>
-              <Link
-                href={ROUTES.GROUP_ORDER_COLLECT(groupToken)}
-                className="mt-4 inline-flex h-11 w-full items-center justify-center gap-1.5 rounded-full bg-[#1a3c34] px-6 text-[15px] font-semibold text-white hover:opacity-90 sm:w-auto"
-              >
-                <QrCode className="size-4" />
-                {isGroupOrderHost ? t("collect_order_cta_host") : t("collect_order_cta_member")}
-              </Link>
-            </motion.div>
-          )}
+          {collectCard && <div className="lg:hidden">{collectCard}</div>}
 
           {/* ── Items ─────────────────────────────────────────────── */}
           <motion.div
@@ -1517,7 +1521,7 @@ export function OrderDetailShell({ paymentCode }: { paymentCode: string }) {
                   </p>
                   <div>
                     {participantsWithItems.map((participant, pIdx) => (
-                      <div key={participant.id} className={pIdx > 0 ? "mt-6 border-t border-black/6 pt-6" : ""}>
+                      <div key={participant.id} className={pIdx > 0 ? "mt-5 border-t border-black/6 pt-5" : ""}>
                         <div className="mb-3 flex items-center gap-2.5">
                           {participant.avatar ? (
                             <div className="relative size-8 shrink-0 overflow-hidden rounded-full ring-1 ring-black/8">
@@ -1566,7 +1570,7 @@ export function OrderDetailShell({ paymentCode }: { paymentCode: string }) {
                           </div>
                         </div>
 
-                        <ul className="space-y-3">
+                        <ul className="space-y-3 md:grid md:grid-cols-2 md:gap-3 md:space-y-0 2xl:grid-cols-3">
                           {(() => {
                             const rewardItemId = participant.isHost ? (groupOrder.pricing.hostReward?.itemId ?? null) : null;
                             const rewardAmount = rewardItemId ? (participant.hostRewardShare ?? groupOrder.pricing.hostRewardDiscount ?? 0) : 0;
@@ -1605,7 +1609,7 @@ export function OrderDetailShell({ paymentCode }: { paymentCode: string }) {
                                 initial={{ opacity: 0, y: 8 }}
                                 animate={{ opacity: 1, y: 0 }}
                                 transition={{ duration: 0.3, ease: easeOutSmooth, delay: 0.05 * (pIdx * 3 + iIdx) }}
-                                className="flex gap-3 border-b border-black/6 pb-3 last:border-b-0 last:pb-0"
+                                className="flex gap-3 max-md:border-b max-md:border-black/6 max-md:pb-3 max-md:last:border-b-0 max-md:last:pb-0 md:rounded-2xl md:border md:border-black/6 md:p-3"
                               >
                                 <div className="relative size-14 shrink-0 sm:size-16">
                                   <div
@@ -1674,7 +1678,7 @@ export function OrderDetailShell({ paymentCode }: { paymentCode: string }) {
                 <p className="mb-4 text-[10px] font-semibold uppercase tracking-[0.2em] text-muted">
                   {t("items_count", { count: order.items.length })}
                 </p>
-                <ul className="space-y-4">
+                <ul className="space-y-4 md:grid md:grid-cols-2 md:gap-3 md:space-y-0 2xl:grid-cols-3">
                   {order.items.map((item, idx) => {
                     const imageUrl = item.product.imageUrls[0] ?? null;
                     const productName = getDisplayName(item.product, locale);
@@ -1691,7 +1695,7 @@ export function OrderDetailShell({ paymentCode }: { paymentCode: string }) {
                         initial={{ opacity: 0, y: 8 }}
                         animate={{ opacity: 1, y: 0 }}
                         transition={{ duration: 0.3, ease: easeOutSmooth, delay: 0.05 * idx }}
-                        className="flex gap-3 border-b border-black/6 pb-4 last:border-b-0 last:pb-0"
+                        className="flex gap-3 max-md:border-b max-md:border-black/6 max-md:pb-4 max-md:last:border-b-0 max-md:last:pb-0 md:rounded-2xl md:border md:border-black/6 md:p-3"
                       >
                         <div className="relative size-14 shrink-0 sm:size-16">
                           <div
@@ -1732,174 +1736,180 @@ export function OrderDetailShell({ paymentCode }: { paymentCode: string }) {
             )}
           </motion.div>
 
-          {/* ── Fulfillment info ─────────────────────────────────── */}
-          {(order.address || order.table || order.pickupTime || order.guestDeliveryName || order.guestDeliveryPhone) && (
+
+          </div>
+
+          <aside className="space-y-4 lg:sticky lg:top-24">
+            {collectCard && <div className="hidden lg:block">{collectCard}</div>}
+
+            {/* ── Payment summary ───────────────────────────────────── */}
             <motion.div
               initial={{ opacity: 0, y: 14 }}
               animate={{ opacity: 1, y: 0 }}
-              transition={{ ...revealTransition, delay: 0.12 }}
+              transition={{ ...revealTransition, delay: 0.18 }}
               className="rounded-3xl border border-black/6 bg-white p-5 shadow-[0_4px_20px_-8px_rgba(0,0,0,0.1)] sm:p-6"
             >
-              <p className="mb-3 text-[10px] font-semibold uppercase tracking-[0.2em] text-muted">
-                {t("fulfillment_info")}
+              <p className="mb-4 text-[10px] font-semibold uppercase tracking-[0.2em] text-muted">
+                {t("payment")}
               </p>
-              <div className="space-y-3">
-                {(order.type === "delivery" || order.type === "pickup") && (order.guestDeliveryName || order.guestDeliveryPhone) && (
-                  <div className="flex gap-3">
-                    <div className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-full bg-surface-soft">
-                      <Phone className="size-4 text-kun-products-forest" />
-                    </div>
-                    <div className="min-w-0 flex-1">
-                      {order.guestDeliveryName && (
-                        <p className="text-sm font-medium text-foreground">{order.guestDeliveryName}</p>
+
+              <div className="space-y-2.5 text-sm">
+                {(() => {
+                  const subtotal = parseFloat(order.totalAmount);
+                  const discount = parseFloat(order.discountAmount);
+                  const pointDiscount = parseFloat(order.pointDiscountAmount ?? '0');
+                  const shipping = order.type === 'delivery' ? parseFloat(order.shippingFee ?? '0') : 0;
+                  const total = subtotal - discount - pointDiscount + shipping;
+                  return (
+                    <>
+                      <div className="flex justify-between text-foreground/65">
+                        <span>{t("temporarily_calculated")}</span>
+                        <span className="tabular-nums font-medium text-foreground">{fmtVnd(subtotal)}</span>
+                      </div>
+                      {(() => {
+                        // Đơn nhóm: tách ly thưởng chủ nhóm khỏi giảm giá nhóm cho dễ hiểu.
+                        const reward = isGroupOrder ? (groupOrder?.pricing.hostRewardDiscount ?? 0) : 0;
+                        const rest = Math.max(0, discount - reward);
+                        return (
+                          <>
+                            {reward > 0 && (
+                              <div className="flex justify-between text-foreground/65">
+                                <span className="flex items-center gap-1"><Gift className="size-3.5" />{t("group_host_reward_line")}</span>
+                                <span className="tabular-nums font-medium text-kun-products-forest">-{fmtVnd(reward)}</span>
+                              </div>
+                            )}
+                            {rest > 0 && (
+                              <div className="flex justify-between text-foreground/65">
+                                <span>{isGroupOrder ? t("group_group_discount_label") : t("discount")}</span>
+                                <span className="tabular-nums font-medium text-kun-products-forest">-{fmtVnd(rest)}</span>
+                              </div>
+                            )}
+                          </>
+                        );
+                      })()}
+                      {pointDiscount > 0 && (
+                        <div className="flex justify-between text-foreground/65">
+                          <span>{t("points_label")}</span>
+                          <span className="tabular-nums font-medium text-kun-products-forest">{`-${fmtVnd(pointDiscount)}`}</span>
+                        </div>
                       )}
-                      {order.guestDeliveryPhone && (
-                        <a
-                          href={`tel:${order.guestDeliveryPhone}`}
-                          className="mt-0.5 inline-flex items-center gap-1 text-sm text-foreground/65 hover:text-kun-products-forest"
-                        >
-                          <Phone className="size-3.5" />
-                          {order.guestDeliveryPhone}
-                        </a>
+                      {order.type === 'delivery' && (
+                        <div className="flex justify-between text-foreground/65">
+                          <span>{t("shipping_fee")}</span>
+                          {shipping > 0 ? (
+                            <span className="tabular-nums font-medium text-foreground">{fmtVnd(shipping)}</span>
+                          ) : (
+                            <span className="text-xs font-semibold uppercase text-kun-products-forest">{t("free")}</span>
+                          )}
+                        </div>
                       )}
-                    </div>
-                  </div>
-                )}
-                {order.address && (
-                  <div className="flex gap-3">
-                    <div className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-full bg-surface-soft">
-                      <MapPin className="size-4 text-kun-products-forest" />
-                    </div>
-                    <div className="min-w-0 flex-1">
-                      <p className="text-sm font-medium text-foreground">{t("delivery_address_title")}</p>
-                      <p className="mt-0.5 text-sm text-foreground/65">{order.address.fullAddress}</p>
-                      {order.address.lat != null && order.address.lng != null && (
-                        <a
-                          href={`https://www.google.com/maps?q=${order.address.lat},${order.address.lng}`}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          onClick={(e) => e.stopPropagation()}
-                          className="mt-2 inline-flex items-center gap-1 text-xs font-medium text-kun-products-forest hover:underline"
-                        >
-                          <ExternalLink className="size-3" />
-                          {t("open_in_google_maps")}
-                        </a>
-                      )}
-                    </div>
-                  </div>
-                )}
-                {order.table && (
-                  <div className="flex gap-3">
-                    <div className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-full bg-surface-soft">
-                      <Utensils className="size-4 text-kun-products-forest" />
-                    </div>
-                    <div>
-                      <p className="text-sm font-medium text-foreground">{order.table.name}</p>
-                      {order.table.area && (
-                        <p className="mt-0.5 text-sm text-foreground/65">{t("table_area_label", { area: order.table.area })}</p>
-                      )}
-                    </div>
-                  </div>
-                )}
-                {order.pickupTime && (
-                  <div className="flex gap-3">
-                    <div className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-full bg-surface-soft">
-                      <Clock className="size-4 text-kun-products-forest" />
-                    </div>
-                    <div>
-                      <p className="text-sm font-medium text-foreground">{t("pickup_time")}</p>
-                      <p className="mt-0.5 text-sm text-foreground/65">{fmtDate(order.pickupTime, locale)}</p>
-                    </div>
-                  </div>
+                      <div className="flex items-baseline justify-between border-t border-black/6 pt-3">
+                        <span className="font-semibold text-foreground/70">{t("total")}</span>
+                        <span className="text-xl font-bold tabular-nums text-kun-primary sm:text-2xl">
+                          {fmtVnd(total)}
+                        </span>
+                      </div>
+                    </>
+                  );
+                })()}
+              </div>
+
+              <div className="mt-4 flex items-center gap-2.5 rounded-2xl bg-surface-soft px-4 py-3">
+                <CreditCard className="size-4 shrink-0 text-kun-products-forest" />
+                <span className="text-sm text-foreground/70">{t(order.paymentType as "cash" | "bank_transfer")}</span>
+                {order.paymentStatus === "paid" && (
+                  <span className="ml-auto flex items-center gap-1 text-xs font-semibold text-green-600">
+                    <CheckCircle2 className="size-3.5" />
+                    {t("paid")}
+                  </span>
                 )}
               </div>
             </motion.div>
-          )}
 
-          {/* ── Payment summary ───────────────────────────────────── */}
-          <motion.div
-            initial={{ opacity: 0, y: 14 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ ...revealTransition, delay: 0.18 }}
-            className="rounded-3xl border border-black/6 bg-white p-5 shadow-[0_4px_20px_-8px_rgba(0,0,0,0.1)] sm:p-6"
-          >
-            <p className="mb-4 text-[10px] font-semibold uppercase tracking-[0.2em] text-muted">
-              {t("payment")}
-            </p>
-
-            <div className="space-y-2.5 text-sm">
-              {(() => {
-                const subtotal = parseFloat(order.totalAmount);
-                const discount = parseFloat(order.discountAmount);
-                const pointDiscount = parseFloat(order.pointDiscountAmount ?? '0');
-                const shipping = order.type === 'delivery' ? parseFloat(order.shippingFee ?? '0') : 0;
-                const total = subtotal - discount - pointDiscount + shipping;
-                return (
-                  <>
-                    <div className="flex justify-between text-foreground/65">
-                      <span>{t("temporarily_calculated")}</span>
-                      <span className="tabular-nums font-medium text-foreground">{fmtVnd(subtotal)}</span>
-                    </div>
-                    {(() => {
-                      // Đơn nhóm: tách ly thưởng chủ nhóm khỏi giảm giá nhóm cho dễ hiểu.
-                      const reward = isGroupOrder ? (groupOrder?.pricing.hostRewardDiscount ?? 0) : 0;
-                      const rest = Math.max(0, discount - reward);
-                      return (
-                        <>
-                          {reward > 0 && (
-                            <div className="flex justify-between text-foreground/65">
-                              <span className="flex items-center gap-1"><Gift className="size-3.5" />{t("group_host_reward_line")}</span>
-                              <span className="tabular-nums font-medium text-kun-products-forest">-{fmtVnd(reward)}</span>
-                            </div>
-                          )}
-                          {rest > 0 && (
-                            <div className="flex justify-between text-foreground/65">
-                              <span>{isGroupOrder ? t("group_group_discount_label") : t("discount")}</span>
-                              <span className="tabular-nums font-medium text-kun-products-forest">-{fmtVnd(rest)}</span>
-                            </div>
-                          )}
-                        </>
-                      );
-                    })()}
-                    {pointDiscount > 0 && (
-                      <div className="flex justify-between text-foreground/65">
-                        <span>{t("points_label")}</span>
-                        <span className="tabular-nums font-medium text-kun-products-forest">{`-${fmtVnd(pointDiscount)}`}</span>
+            {/* ── Fulfillment info ─────────────────────────────────── */}
+            {(order.address || order.table || order.pickupTime || order.guestDeliveryName || order.guestDeliveryPhone) && (
+              <motion.div
+                initial={{ opacity: 0, y: 14 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ ...revealTransition, delay: 0.12 }}
+                className="rounded-3xl border border-black/6 bg-white p-5 shadow-[0_4px_20px_-8px_rgba(0,0,0,0.1)] sm:p-6"
+              >
+                <p className="mb-3 text-[10px] font-semibold uppercase tracking-[0.2em] text-muted">
+                  {t("fulfillment_info")}
+                </p>
+                <div className="space-y-3">
+                  {(order.type === "delivery" || order.type === "pickup") && (order.guestDeliveryName || order.guestDeliveryPhone) && (
+                    <div className="flex gap-3">
+                      <div className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-full bg-surface-soft">
+                        <Phone className="size-4 text-kun-products-forest" />
                       </div>
-                    )}
-                    {order.type === 'delivery' && (
-                      <div className="flex justify-between text-foreground/65">
-                        <span>{t("shipping_fee")}</span>
-                        {shipping > 0 ? (
-                          <span className="tabular-nums font-medium text-foreground">{fmtVnd(shipping)}</span>
-                        ) : (
-                          <span className="text-xs font-semibold uppercase text-kun-products-forest">{t("free")}</span>
+                      <div className="min-w-0 flex-1">
+                        {order.guestDeliveryName && (
+                          <p className="text-sm font-medium text-foreground">{order.guestDeliveryName}</p>
+                        )}
+                        {order.guestDeliveryPhone && (
+                          <a
+                            href={`tel:${order.guestDeliveryPhone}`}
+                            className="mt-0.5 inline-flex items-center gap-1 text-sm text-foreground/65 hover:text-kun-products-forest"
+                          >
+                            <Phone className="size-3.5" />
+                            {order.guestDeliveryPhone}
+                          </a>
                         )}
                       </div>
-                    )}
-                    <div className="flex items-baseline justify-between border-t border-black/6 pt-3">
-                      <span className="font-semibold text-foreground/70">{t("total")}</span>
-                      <span className="text-xl font-bold tabular-nums text-kun-primary sm:text-2xl">
-                        {fmtVnd(total)}
-                      </span>
                     </div>
-                  </>
-                );
-              })()}
-            </div>
-
-            <div className="mt-4 flex items-center gap-2.5 rounded-2xl bg-surface-soft px-4 py-3">
-              <CreditCard className="size-4 shrink-0 text-kun-products-forest" />
-              <span className="text-sm text-foreground/70">{t(order.paymentType as "cash" | "bank_transfer")}</span>
-              {order.paymentStatus === "paid" && (
-                <span className="ml-auto flex items-center gap-1 text-xs font-semibold text-green-600">
-                  <CheckCircle2 className="size-3.5" />
-                  {t("paid")}
-                </span>
-              )}
-            </div>
-          </motion.div>
-
+                  )}
+                  {order.address && (
+                    <div className="flex gap-3">
+                      <div className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-full bg-surface-soft">
+                        <MapPin className="size-4 text-kun-products-forest" />
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <p className="text-sm font-medium text-foreground">{t("delivery_address_title")}</p>
+                        <p className="mt-0.5 text-sm text-foreground/65">{order.address.fullAddress}</p>
+                        {order.address.lat != null && order.address.lng != null && (
+                          <a
+                            href={`https://www.google.com/maps?q=${order.address.lat},${order.address.lng}`}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            onClick={(e) => e.stopPropagation()}
+                            className="mt-2 inline-flex items-center gap-1 text-xs font-medium text-kun-products-forest hover:underline"
+                          >
+                            <ExternalLink className="size-3" />
+                            {t("open_in_google_maps")}
+                          </a>
+                        )}
+                      </div>
+                    </div>
+                  )}
+                  {order.table && (
+                    <div className="flex gap-3">
+                      <div className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-full bg-surface-soft">
+                        <Utensils className="size-4 text-kun-products-forest" />
+                      </div>
+                      <div>
+                        <p className="text-sm font-medium text-foreground">{order.table.name}</p>
+                        {order.table.area && (
+                          <p className="mt-0.5 text-sm text-foreground/65">{t("table_area_label", { area: order.table.area })}</p>
+                        )}
+                      </div>
+                    </div>
+                  )}
+                  {order.pickupTime && (
+                    <div className="flex gap-3">
+                      <div className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-full bg-surface-soft">
+                        <Clock className="size-4 text-kun-products-forest" />
+                      </div>
+                      <div>
+                        <p className="text-sm font-medium text-foreground">{t("pickup_time")}</p>
+                        <p className="mt-0.5 text-sm text-foreground/65">{fmtDate(order.pickupTime, locale)}</p>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </motion.div>
+            )}
+          </aside>
         </div>
       </div>
     </div>

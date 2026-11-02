@@ -183,6 +183,9 @@ export function CollectRoomShell({ token }: { token: string }) {
 
   const host = group.participants.find((p) => p.isHost);
   const showSetup = isHost && view.canOpen && (!collection || editingBank);
+  const showSheet = !!collection && (isHost ? view.sheetsEnabled : !!collection.sheetUrl);
+  // Cột phải (desktop): bảng, SePay, xoá phòng — hoặc hướng dẫn khi đang tạo phòng.
+  const hasAside = collection ? showSheet || isHost : showSetup;
 
   return (
     <div className="container mx-auto max-w-2xl px-5 py-8 sm:py-12">
@@ -202,7 +205,10 @@ export function CollectRoomShell({ token }: { token: string }) {
         </p>
       </motion.div>
 
-      <div className="flex flex-col gap-4">
+      <div
+        className={`grid gap-4 ${hasAside ? "lg:grid-cols-[minmax(0,1fr)_380px] lg:items-start xl:grid-cols-[minmax(0,1fr)_420px] xl:gap-5" : ""}`}
+      >
+        <div className="flex min-w-0 flex-col gap-4">
         {showSetup && (
           <SetupCard
             initial={
@@ -242,20 +248,6 @@ export function CollectRoomShell({ token }: { token: string }) {
               onEditBank={() => setEditingBank(true)}
             />
 
-            {(isHost ? view.sheetsEnabled : !!collection.sheetUrl) && (
-              <SheetCard
-                collection={collection}
-                isHost={isHost}
-                busy={busyId === "sheet"}
-                onPublish={(withQr, qrMode) => {
-                  if (!sessionToken) return;
-                  void run("sheet", () => publishGroupCollectionSheet(token, sessionToken, withQr, qrMode));
-                }}
-              />
-            )}
-
-            {isHost && accessToken && <AutoConfirmCard collection={collection} />}
-
             <AnimatePresence mode="wait">
               {focusEntry && (
                 <PayCard
@@ -283,24 +275,83 @@ export function CollectRoomShell({ token }: { token: string }) {
                 void run(id, () => confirmGroupCollectionEntry(token, sessionToken, id, paid));
               }}
             />
-
-            {isHost && (
-              <DeleteRoomCard
-                hasSheet={!!collection.sheetUrl}
-                busy={busyId === "delete"}
-                onDelete={() => {
-                  if (!sessionToken) return;
-                  void run("delete", () => deleteGroupCollection(token, sessionToken)).then(() => {
-                    setSelectedId(null);
-                    setEditingBank(false);
-                  });
-                }}
-              />
-            )}
           </>
         )}
+        </div>
+
+        <aside className="flex flex-col gap-4 lg:sticky lg:top-24">
+          {!collection && showSetup && <HowItWorksCard />}
+
+          {collection && showSheet && (
+            <SheetCard
+              collection={collection}
+              isHost={isHost}
+              busy={busyId === "sheet"}
+              onPublish={(withQr, qrMode) => {
+                if (!sessionToken) return;
+                void run("sheet", () => publishGroupCollectionSheet(token, sessionToken, withQr, qrMode));
+              }}
+            />
+          )}
+
+          {collection && isHost && accessToken && <AutoConfirmCard collection={collection} />}
+
+          {collection && isHost && (
+            <DeleteRoomCard
+              hasSheet={!!collection.sheetUrl}
+              busy={busyId === "delete"}
+              onDelete={() => {
+                if (!sessionToken) return;
+                void run("delete", () => deleteGroupCollection(token, sessionToken)).then(() => {
+                  setSelectedId(null);
+                  setEditingBank(false);
+                });
+              }}
+            />
+          )}
+        </aside>
       </div>
     </div>
+  );
+}
+
+/** Cạnh form tạo phòng (desktop): 3 bước để chủ nhóm biết sau khi tạo sẽ có gì. */
+function HowItWorksCard() {
+  const t = useTranslations();
+  const steps = [
+    { icon: Landmark, title: t("collect_how_1_title"), desc: t("collect_how_1_desc") },
+    { icon: Share2, title: t("collect_how_2_title"), desc: t("collect_how_2_desc") },
+    { icon: QrCode, title: t("collect_how_3_title"), desc: t("collect_how_3_desc") },
+    { icon: Zap, title: t("collect_how_4_title"), desc: t("collect_how_4_desc") },
+  ];
+  return (
+    <motion.div
+      initial={{ opacity: 0, y: 14 }}
+      animate={{ opacity: 1, y: 0 }}
+      className="rounded-3xl border border-black/6 bg-white p-5 shadow-[0_4px_20px_-8px_rgba(0,0,0,0.1)] sm:p-6"
+    >
+      <p className="text-[10px] font-semibold uppercase tracking-[0.2em] text-muted">{t("collect_how_eyebrow")}</p>
+      <p className="mt-1 text-base font-semibold text-foreground">{t("collect_how_title")}</p>
+      <ol className="mt-4 space-y-4">
+        {steps.map(({ icon: Icon, title, desc }, i) => (
+          <motion.li
+            key={title}
+            initial={{ opacity: 0, y: 14 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ delay: i * 0.07 }}
+            className="flex gap-3"
+          >
+            <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-[#1a3c34]/8 text-[#1a3c34]">
+              <Icon className="size-4" />
+            </span>
+            <span className="min-w-0">
+              <span className="block text-sm font-semibold text-foreground">{title}</span>
+              <span className="mt-0.5 block text-xs text-foreground/55">{desc}</span>
+            </span>
+          </motion.li>
+        ))}
+      </ol>
+    </motion.div>
   );
 }
 
@@ -556,7 +607,8 @@ function ProgressCard({
       </div>
       {done && <p className="mt-2 text-sm font-semibold text-emerald-700">{t("collect_all_done")}</p>}
 
-      <div className="mt-4 flex items-center gap-2 rounded-2xl bg-[#f7f7f7] px-4 py-3 text-sm">
+      <div className="mt-4 md:flex md:items-center md:gap-3">
+      <div className="flex min-w-0 items-center gap-2 rounded-2xl bg-[#f7f7f7] px-4 py-3 text-sm md:h-11 md:flex-1 md:py-0">
         <Landmark className="size-4 shrink-0 text-foreground/45" />
         <span className="min-w-0 flex-1 truncate text-foreground/75">
           {bankLabel(collection.bankCode)} · <span className="font-semibold tabular-nums text-foreground">{collection.accountNumber}</span>
@@ -570,7 +622,7 @@ function ProgressCard({
       </div>
 
       {isHost && (
-        <div className="mt-4 flex flex-wrap gap-2">
+        <div className="mt-4 flex shrink-0 flex-wrap gap-2 md:mt-0">
           <button
             type="button"
             onClick={() => void share()}
@@ -590,7 +642,12 @@ function ProgressCard({
           </button>}
         </div>
       )}
-      {isHost && <p className="mt-3 text-xs text-foreground/45">{t("collect_host_tip")}</p>}
+      </div>
+      {isHost && (
+        <p className="mt-3 text-xs text-foreground/45">
+          {collection.autoConfirm ? t("collect_host_tip_auto") : t("collect_host_tip")}
+        </p>
+      )}
     </motion.div>
   );
 }
@@ -639,7 +696,7 @@ function SheetCard({
     <motion.div
       initial={{ opacity: 0, y: 14 }}
       animate={{ opacity: 1, y: 0 }}
-      className="rounded-3xl border border-black/6 bg-white p-5 shadow-[0_4px_20px_-8px_rgba(0,0,0,0.1)] sm:p-6"
+      className="@container rounded-3xl border border-black/6 bg-white p-5 shadow-[0_4px_20px_-8px_rgba(0,0,0,0.1)] sm:p-6"
     >
       <div className="flex items-start gap-3">
         <div className="flex size-11 shrink-0 items-center justify-center rounded-full bg-[#1a3c34]/8 text-[#1a3c34]">
@@ -650,7 +707,7 @@ function SheetCard({
           <p className="mt-0.5 text-base font-semibold text-foreground">{t("collect_sheet_title")}</p>
           <p className="mt-0.5 text-sm text-foreground/60">
             {url
-              ? t("collect_sheet_desc_ready")
+              ? collection.autoConfirm ? t("collect_sheet_desc_ready_auto") : t("collect_sheet_desc_ready")
               : collection.sheetDeletedAt
                 ? t("collect_sheet_desc_cleaned", {
                     date: new Date(collection.sheetDeletedAt).toLocaleDateString("vi-VN"),
@@ -687,7 +744,7 @@ function SheetCard({
             className="overflow-hidden"
           >
             <p className="mb-2 mt-4 text-[10px] font-semibold uppercase tracking-[0.2em] text-muted">{t("collect_sheet_mode_label")}</p>
-            <div role="radiogroup" aria-label={t("collect_sheet_mode_label")} className="grid gap-2 sm:grid-cols-2">
+            <div role="radiogroup" aria-label={t("collect_sheet_mode_label")} className="grid gap-2 @lg:grid-cols-2">
               {modes.map((m) => {
                 const active = qrMode === m.value;
                 return (
@@ -725,23 +782,23 @@ function SheetCard({
         )}
       </AnimatePresence>
 
-      <div className="mt-4 flex flex-wrap gap-2">
+      <div className={`mt-4 gap-2 ${url ? "grid grid-cols-2" : "flex flex-wrap"}`}>
         {url ? (
           <>
             <a
               href={url}
               target="_blank"
               rel="noopener noreferrer"
-              className="inline-flex h-11 items-center gap-1.5 rounded-full bg-[#1a3c34] px-5 text-[15px] font-semibold text-white hover:opacity-90"
+              className="inline-flex h-11 min-w-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-full bg-[#1a3c34] px-3 text-sm font-semibold text-white hover:opacity-90"
             >
-              <ExternalLink className="size-4" /> {t("collect_sheet_open")}
+              <ExternalLink className="size-4 shrink-0" /> {t("collect_sheet_open")}
             </a>
             <button
               type="button"
               onClick={() => void copy("sheet", url)}
-              className="inline-flex h-11 items-center gap-1.5 rounded-full border border-black/16 bg-white px-5 text-[15px] font-semibold text-foreground hover:bg-black/4"
+              className="inline-flex h-11 min-w-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-full border border-black/16 bg-white px-3 text-sm font-semibold text-foreground hover:bg-black/4"
             >
-              {copied === "sheet" ? <Check className="size-4 text-emerald-600" /> : <Copy className="size-4" />}
+              {copied === "sheet" ? <Check className="size-4 shrink-0 text-emerald-600" /> : <Copy className="size-4 shrink-0" />}
               {copied === "sheet" ? t("group_copied") : t("collect_sheet_copy")}
             </button>
           </>
@@ -786,7 +843,7 @@ export function PayCard({
       initial={{ opacity: 0, y: 14 }}
       animate={{ opacity: 1, y: 0 }}
       exit={{ opacity: 0, y: -8, transition: { duration: 0.15 } }}
-      className="overflow-hidden rounded-3xl border border-[#1a3c34]/20 bg-white shadow-[0_4px_20px_-8px_rgba(26,60,52,0.18)]"
+      className="@container overflow-hidden rounded-3xl border border-[#1a3c34]/20 bg-white shadow-[0_4px_20px_-8px_rgba(26,60,52,0.18)]"
     >
       <div className="flex items-start justify-between gap-3 bg-[#f0faf6] px-5 py-4">
         <div className="min-w-0">
@@ -808,16 +865,20 @@ export function PayCard({
           <p className="mt-2 text-base font-semibold text-emerald-800">{t("collect_pay_done")}</p>
         </div>
       ) : (
-        <div className="space-y-4 px-5 py-5">
-          <p className="text-sm text-foreground/65">{t("collect_pay_step_scan")}</p>
-          <BankQr
-            bankCode={collection.bankCode}
-            accountNumber={collection.accountNumber}
-            amount={entry.amount}
-            content={entry.transferContent}
-            fileName={`qr-thu-tien-${entry.code}.png`}
-          />
+        <div className="px-5 py-5 @xl:grid @xl:grid-cols-[minmax(0,260px)_minmax(0,1fr)] @xl:items-start @xl:gap-6">
+          <div className="space-y-4">
+            <p className="text-sm text-foreground/65 @xl:hidden">{t("collect_pay_step_scan")}</p>
+            <BankQr
+              bankCode={collection.bankCode}
+              accountNumber={collection.accountNumber}
+              amount={entry.amount}
+              content={entry.transferContent}
+              fileName={`qr-thu-tien-${entry.code}.png`}
+            />
+          </div>
 
+          <div className="mt-4 space-y-4 @xl:mt-0">
+          <p className="hidden text-sm text-foreground/65 @xl:block">{t("collect_pay_step_scan")}</p>
           <div className="divide-y divide-black/6 rounded-2xl border border-black/6">
             {[
               { key: "bank", label: t("collect_pay_bank"), value: bankLabel(collection.bankCode), copyValue: null },
@@ -869,6 +930,7 @@ export function PayCard({
               </button>
             )
           )}
+          </div>
         </div>
       )}
     </motion.div>
@@ -911,7 +973,7 @@ function EntryList({
       {entries.length === 0 ? (
         <p className="mt-3 text-sm text-foreground/55">{t("collect_list_empty")}</p>
       ) : (
-        <ul className="mt-3 divide-y divide-black/6">
+        <ul className="mt-3 divide-y divide-black/6 md:grid md:grid-cols-2 md:gap-3 md:divide-y-0 xl:grid-cols-3">
           {entries.map((e, i) => (
             <motion.li
               key={e.id}
@@ -919,7 +981,7 @@ function EntryList({
               initial={{ opacity: 0, y: 14 }}
               animate={{ opacity: 1, y: 0 }}
               transition={{ delay: i * 0.07 }}
-              className="flex items-center gap-3 py-3"
+              className={`flex items-center gap-3 py-3 md:rounded-2xl md:border md:px-3 md:transition-colors ${selectedId === e.id ? "md:border-[#1a3c34]/40 md:bg-[#f0faf6]" : "md:border-black/6"}`}
             >
               <button
                 type="button"
