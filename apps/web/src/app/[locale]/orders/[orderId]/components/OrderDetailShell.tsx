@@ -1570,7 +1570,7 @@ export function OrderDetailShell({ paymentCode }: { paymentCode: string }) {
                           </div>
                         </div>
 
-                        <ul className="space-y-3 md:grid md:grid-cols-2 md:gap-3 md:space-y-0 2xl:grid-cols-3">
+                        <ul className="space-y-3">
                           {(() => {
                             const rewardItemId = participant.isHost ? (groupOrder.pricing.hostReward?.itemId ?? null) : null;
                             const rewardAmount = rewardItemId ? (participant.hostRewardShare ?? groupOrder.pricing.hostRewardDiscount ?? 0) : 0;
@@ -1609,7 +1609,7 @@ export function OrderDetailShell({ paymentCode }: { paymentCode: string }) {
                                 initial={{ opacity: 0, y: 8 }}
                                 animate={{ opacity: 1, y: 0 }}
                                 transition={{ duration: 0.3, ease: easeOutSmooth, delay: 0.05 * (pIdx * 3 + iIdx) }}
-                                className="flex gap-3 max-md:border-b max-md:border-black/6 max-md:pb-3 max-md:last:border-b-0 max-md:last:pb-0 md:rounded-2xl md:border md:border-black/6 md:p-3"
+                                className="flex gap-3 border-b border-black/6 pb-3 last:border-b-0 last:pb-0"
                               >
                                 <div className="relative size-14 shrink-0 sm:size-16">
                                   <div
@@ -1678,7 +1678,7 @@ export function OrderDetailShell({ paymentCode }: { paymentCode: string }) {
                 <p className="mb-4 text-[10px] font-semibold uppercase tracking-[0.2em] text-muted">
                   {t("items_count", { count: order.items.length })}
                 </p>
-                <ul className="space-y-4 md:grid md:grid-cols-2 md:gap-3 md:space-y-0 2xl:grid-cols-3">
+                <ul className="space-y-4">
                   {order.items.map((item, idx) => {
                     const imageUrl = item.product.imageUrls[0] ?? null;
                     const productName = getDisplayName(item.product, locale);
@@ -1695,7 +1695,7 @@ export function OrderDetailShell({ paymentCode }: { paymentCode: string }) {
                         initial={{ opacity: 0, y: 8 }}
                         animate={{ opacity: 1, y: 0 }}
                         transition={{ duration: 0.3, ease: easeOutSmooth, delay: 0.05 * idx }}
-                        className="flex gap-3 max-md:border-b max-md:border-black/6 max-md:pb-4 max-md:last:border-b-0 max-md:last:pb-0 md:rounded-2xl md:border md:border-black/6 md:p-3"
+                        className="flex gap-3 border-b border-black/6 pb-4 last:border-b-0 last:pb-0"
                       >
                         <div className="relative size-14 shrink-0 sm:size-16">
                           <div
