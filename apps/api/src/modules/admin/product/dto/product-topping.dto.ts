@@ -31,6 +31,12 @@ export class ProductToppingDto {
   @IsObject()
   nameTranslation?: Record<string, string>;
 
+  @ApiPropertyOptional({ description: 'Ảnh topping (URL http/https)' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(2048)
+  imageUrl?: string;
+
   @ApiPropertyOptional({ description: 'Bản dịch mô tả topping: { "en": "..." }' })
   @IsOptional()
   @IsObject()

@@ -25,3 +25,13 @@ export async function setAdminToppingRecipe(
   const { data } = await api.put("/admin/toppings/recipe", { name, items });
   return data;
 }
+export async function renameAdminTopping(
+  name: string,
+  newName: string,
+): Promise<{ nameKey: string; name: string; updatedProducts: number }> {
+  const { data } = await api.patch<{ nameKey: string; name: string; updatedProducts: number }>(
+    "/admin/toppings/rename",
+    { name, newName },
+  );
+  return data;
+}

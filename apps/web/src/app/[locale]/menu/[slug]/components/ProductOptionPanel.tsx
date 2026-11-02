@@ -300,6 +300,15 @@ export function ProductOptionPanel({ product }: Props) {
                         onChange={(v) => toggleTopping(top.id, v)}
                         aria-label={getDisplayName(top, locale)}
                       />
+                      {top.imageUrl && (
+                        // eslint-disable-next-line @next/next/no-img-element -- topping photos come from arbitrary CDNs (Grab) not in next.config remotePatterns
+                        <img
+                          src={top.imageUrl}
+                          alt=""
+                          loading="lazy"
+                          className="size-10 shrink-0 rounded-lg object-cover ring-1 ring-black/[0.06]"
+                        />
+                      )}
                       <span className={`min-w-0 flex-1 text-sm font-medium ${isActive ? "text-kun-products-forest" : "text-foreground"}`}>
                         {getDisplayName(top, locale)}
                       </span>

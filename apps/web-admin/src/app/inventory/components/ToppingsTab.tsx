@@ -1,13 +1,14 @@
 "use client";
 
-import { Button, Card, CardContent, Input, Switch } from "@heroui/react";
+import { Button, Card, CardContent, Input, Spinner, Switch } from "@heroui/react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { PackageX, Search } from "lucide-react";
+import { Check, PackageX, Pencil, Search, X } from "lucide-react";
 import { useMemo, useState } from "react";
 
 import { adminKeys } from "@/services/admin/keys";
 import {
   fetchAdminToppings,
+  renameAdminTopping,
   setAdminToppingOutOfStock,
 } from "@/services/admin/toppings-api";
 import ToppingRecipeEditor from "./ToppingTabEditor";
@@ -42,6 +43,36 @@ export function ToppingsTab() {
     onSettled: () => void queryClient.invalidateQueries({ queryKey: adminKeys.toppings }),
   });
 
+  const [editingKey, setEditingKey] = useState<string | null>(null);
+  const [draftName, setDraftName] = useState("");
+  const [renameError, setRenameError] = useState<string | null>(null);
+
+  const renameMut = useMutation({
+    mutationFn: (p: { name: string; newName: string }) => renameAdminTopping(p.name, p.newName),
+    onSuccess: () => {
+      setEditingKey(null);
+      void queryClient.invalidateQueries({ queryKey: adminKeys.toppings });
+      void queryClient.invalidateQueries({ queryKey: ["admin", "products"] });
+    },
+    onError: (e: unknown) => {
+      const msg = (e as { response?: { data?: { message?: string } } })?.response?.data?.message;
+      setRenameError(msg ?? "Đổi tên thất bại — thử lại.");
+    },
+  });
+
+  const submitRename = (name: string) => {
+    const newName = draftName.trim();
+    if (!newName || newName === name) return;
+    setRenameError(null);
+    renameMut.mutate({ name, newName });
+  };
+
+  const draftWillMerge = useMemo(() => {
+    if (!editingKey) return false;
+    const key = draftName.trim().toLowerCase();
+    return !!key && key !== editingKey && toppings.some((t) => t.nameKey === key);
+  }, [draftName, editingKey, toppings]);
+
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     if (!q) return toppings;
@@ -56,7 +87,8 @@ export function ToppingsTab() {
         <h2 className="text-lg font-bold text-[#1a3c34]">Topping hết hàng (toàn shop)</h2>
         <p className="text-sm text-foreground/50">
           Bật &quot;Hết hàng&quot; cho 1 tên topping — mọi sản phẩm có topping trùng tên sẽ tự ẩn
-          topping đó trên app khách, không cần vào từng sản phẩm để tắt.
+          topping đó trên app khách, không cần vào từng sản phẩm để tắt. Bấm biểu tượng bút để
+          đổi tên — mọi sản phẩm có topping này sẽ cập nhật theo.
         </p>
       </div>
 
@@ -110,8 +142,69 @@ export function ToppingsTab() {
             {filtered.map((t) => (
               <div key={t.nameKey} className={t.isOutOfStock ? "bg-amber-50/50" : ""}>
                 <div className="flex items-center justify-between gap-4 px-5 py-3.5 transition-colors">
+                  {t.imageUrl ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img
+                      src={t.imageUrl}
+                      alt={t.name}
+                      className="size-10 shrink-0 rounded-xl object-cover ring-1 ring-black/8"
+                    />
+                  ) : (
+                    <div className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-surface-card text-base">🍡</div>
+                  )}
                   <div className="min-w-0 flex-1">
-                    <p className="truncate text-sm font-semibold text-foreground">{t.name}</p>
+                    {editingKey === t.nameKey ? (
+                      <form
+                        className="flex items-center gap-1.5"
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          submitRename(t.name);
+                        }}
+                      >
+                        <Input
+                          autoFocus
+                          aria-label="Tên topping mới"
+                          value={draftName}
+                          onChange={(e) => setDraftName(e.target.value)}
+                          onKeyDown={(e) => { if (e.key === "Escape") setEditingKey(null); }}
+                          className="h-8 w-full max-w-xs rounded-full border border-black/16 bg-white px-3 text-sm"
+                        />
+                        <Button
+                          isIconOnly size="sm" type="submit" aria-label="Lưu tên"
+                          className="rounded-full bg-[#1a3c34] text-white"
+                          isDisabled={renameMut.isPending || !draftName.trim() || draftName.trim() === t.name}
+                        >
+                          {renameMut.isPending ? <Spinner size="sm" /> : <Check className="size-3.5" />}
+                        </Button>
+                        <Button
+                          isIconOnly size="sm" variant="ghost" aria-label="Huỷ"
+                          className="rounded-full" onPress={() => setEditingKey(null)}
+                        >
+                          <X className="size-3.5" />
+                        </Button>
+                      </form>
+                    ) : (
+                      <div className="flex min-w-0 items-center gap-1.5">
+                        <p className="truncate text-sm font-semibold text-foreground">{t.name}</p>
+                        <button
+                          type="button"
+                          aria-label={`Đổi tên ${t.name}`}
+                          onClick={() => { setEditingKey(t.nameKey); setDraftName(t.name); setRenameError(null); }}
+                          className="shrink-0 rounded-full p-1 text-foreground/35 transition hover:bg-black/6 hover:text-[#1a3c34]"
+                        >
+                          <Pencil className="size-3" />
+                        </button>
+                        <span className="shrink-0 text-[11px] text-foreground/40">· {t.productCount} món</span>
+                      </div>
+                    )}
+                    {editingKey === t.nameKey && renameError && (
+                      <p className="mt-1 text-xs text-red-600">{renameError}</p>
+                    )}
+                    {editingKey === t.nameKey && !renameError && draftWillMerge && (
+                      <p className="mt-1 text-xs text-amber-700">
+                        Tên này đã tồn tại — 2 topping sẽ được gộp làm một.
+                      </p>
+                    )}
                     <p className="truncate text-xs text-foreground/45">
                       {t.recipeItems.length === 0
                         ? "Chưa có định lượng"

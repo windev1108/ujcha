@@ -22,6 +22,7 @@ export type NormalizedTopping = {
   id: string;
   name: string;
   nameTranslation?: Record<string, string>;
+  imageUrl?: string;
   price: number;
   isActive: boolean;
 };
@@ -155,12 +156,15 @@ export function normalizeInlineToppings(raw: unknown): NormalizedTopping[] {
       rawNt && typeof rawNt === 'object'
         ? normalizeTranslation(rawNt as Record<string, string>)
         : undefined;
+    const rawImg = typeof t.imageUrl === 'string' ? t.imageUrl.trim() : '';
+    const imageUrl = /^https?:\/\//i.test(rawImg) ? rawImg : undefined;
     out.push({
       id,
       name,
       ...(nameTranslation && Object.keys(nameTranslation).length
         ? { nameTranslation }
         : {}),
+      ...(imageUrl ? { imageUrl } : {}),
       price,
       isActive,
     });

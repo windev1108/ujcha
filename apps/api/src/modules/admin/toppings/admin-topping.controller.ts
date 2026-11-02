@@ -4,6 +4,7 @@ import {
   Controller,
   Get,
   HttpCode,
+  Patch,
   Post,
   Put,
   UseGuards,
@@ -16,6 +17,7 @@ import { RolesGuard } from '../auth/guards/roles.guard';
 import { AdminToppingService } from './admin-topping.service';
 import { SetToppingOutOfStockDto } from '../../topping/dto/set-topping-out-of-stock.dto';
 import { SetToppingRecipeDto } from './dto/set-topping-recipe.dto';
+import { RenameToppingDto } from './dto/rename-topping.dto';
 
 @ApiTags('admin-toppings')
 @ApiBearerAuth('admin-access-token')
@@ -50,5 +52,15 @@ export class AdminToppingController {
   })
   setRecipe(@Body() dto: SetToppingRecipeDto) {
     return this.service.setRecipe(dto);
+  }
+
+  @Patch('rename')
+  @HttpCode(200)
+  @ApiOperation({
+    summary:
+      'Đổi tên 1 topping toàn shop — cập nhật mọi sản phẩm có topping trùng tên, kèm định lượng & trạng thái hết hàng',
+  })
+  rename(@Body() dto: RenameToppingDto) {
+    return this.service.rename(dto);
   }
 }

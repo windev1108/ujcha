@@ -38,7 +38,7 @@ type ModalProduct = {
   discountPercent: number;
   finalPrice?: number;
   optionGroups: unknown;
-  toppings?: { id: string; name: string; price: number; nameTranslation?: Record<string, string> | null; isActive?: boolean }[];
+  toppings?: { id: string; name: string; price: number; nameTranslation?: Record<string, string> | null; imageUrl?: string; isActive?: boolean }[];
   category: { name: string; nameTranslation?: Record<string, string> | null };
   description?: string | null;
   descriptionTranslation?: Record<string, string> | null;
@@ -508,11 +508,20 @@ export function ProductQuickAddModal({ product, productIndex = 0, open, onClose,
                               key={top.id}
                               type="button"
                               onClick={() => toggleTopping(top.id, isActive)}
-                              className={`flex items-center justify-between gap-2 rounded-xl border px-3 py-2 text-left transition-all ${isActive
+                              className={`flex items-center justify-between gap-2.5 rounded-xl border px-3 py-2 text-left transition-all ${isActive
                                 ? "border-kun-products-forest/40 bg-kun-products-forest/8 text-kun-products-forest"
                                 : "border-black/[0.07] bg-surface-card/40 text-foreground hover:border-black/15"
                                 }`}
                             >
+                              {top.imageUrl && (
+                                // eslint-disable-next-line @next/next/no-img-element -- topping photos come from arbitrary CDNs (Grab) not in next.config remotePatterns
+                                <img
+                                  src={top.imageUrl}
+                                  alt=""
+                                  loading="lazy"
+                                  className="size-10 shrink-0 rounded-lg object-cover ring-1 ring-black/[0.06]"
+                                />
+                              )}
                               <span className="min-w-0 flex-1 truncate text-[13px] font-medium">
                                 {getDisplayName(top, locale)}
                               </span>

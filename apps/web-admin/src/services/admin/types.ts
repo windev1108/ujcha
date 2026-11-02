@@ -63,6 +63,7 @@ export type ProductTopping = {
   id: string;
   name: string;
   nameTranslation?: Record<string, string>;
+  imageUrl?: string;
   price: number;
   isActive: boolean;
 };
@@ -158,7 +159,7 @@ export type CreateProductBody = {
   nameTranslation?: Record<string, string>;
   descriptionTranslation?: Record<string, string>;
   optionGroups?: Array<{ id?: string; name: string; nameTranslation?: Record<string, string>; selectionMin?: number; selectionMax?: number; values: Array<{ label: string; priceDelta?: number; nameTranslation?: Record<string, string>; descriptionTranslation?: Record<string, string> }> }>;
-  toppings?: Array<{ id?: string; name: string; price: number; isActive?: boolean; nameTranslation?: Record<string, string>; descriptionTranslation?: Record<string, string> }>;
+  toppings?: Array<{ id?: string; name: string; price: number; isActive?: boolean; imageUrl?: string; nameTranslation?: Record<string, string>; descriptionTranslation?: Record<string, string> }>;
   isAvailable?: boolean;
   isSoldOut?: boolean;
   isBestSeller?: boolean;
@@ -323,6 +324,8 @@ export type AdminToppingRecipeItem = {
 export type AdminTopping = {
   nameKey: string;
   name: string;
+  imageUrl: string | null;
+  productCount: number;
   isOutOfStock: boolean;
   recipeItems: AdminToppingRecipeItem[]
 };

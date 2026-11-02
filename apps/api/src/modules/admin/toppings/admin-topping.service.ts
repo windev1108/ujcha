@@ -6,6 +6,7 @@ import { toppingNameKey } from '../../../helper/utils';
 import { SetToppingOutOfStockDto } from '../../topping/dto/set-topping-out-of-stock.dto';
 import { OOS_TOPPING_KEY } from '../../topping/topping.service';
 import { SetToppingRecipeDto } from './dto/set-topping-recipe.dto';
+import { RenameToppingDto } from './dto/rename-topping.dto';
 import { findProductIdsByToppingNameKeys } from '../../../helper/topping-recipe';
 import { PricingService } from '../../pricing/pricing.service';
 import { Prisma } from '@prisma/client';
@@ -27,15 +28,27 @@ export class AdminToppingService {
       select: { toppings: true },
     });
 
-    const seen = new Map<string, string>(); // nameKey -> tên hiển thị (giữ bản gõ đầu tiên gặp)
+    const seen = new Map<
+      string,
+      { name: string; imageUrl?: string; productCount: number }
+    >();
     for (const p of products) {
       const arr = Array.isArray(p.toppings) ? (p.toppings as any[]) : [];
+      const countedInProduct = new Set<string>();
       for (const t of arr) {
         // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
         const name = String(t?.name ?? '').trim();
         if (!name) continue;
         const key = toppingNameKey(name);
-        if (!seen.has(key)) seen.set(key, name);
+        // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
+        const img = typeof t?.imageUrl === 'string' ? (t.imageUrl as string) : '';
+        const entry = seen.get(key) ?? { name, productCount: 0 };
+        if (!entry.imageUrl && img) entry.imageUrl = img;
+        if (!countedInProduct.has(key)) {
+          entry.productCount++;
+          countedInProduct.add(key);
+        }
+        seen.set(key, entry);
       }
     }
 
@@ -55,9 +68,11 @@ export class AdminToppingService {
     }
 
     return [...seen.entries()]
-      .map(([nameKey, name]) => ({
+      .map(([nameKey, { name, imageUrl, productCount }]) => ({
         nameKey,
         name,
+        imageUrl: imageUrl ?? null,
+        productCount,
         isOutOfStock: oosSet.has(nameKey),
         recipeItems: (recipeByKey.get(nameKey) ?? []).map((r) => ({
           ingredientId: r.ingredientId,
@@ -139,5 +154,100 @@ export class AdminToppingService {
     await this.pricingService.recomputeQuietly({ productIds });
     await this.redis.delByPattern('ujcha:products:list:*');
     return { nameKey, count: items.length };
+  }
+
+  /**
+   * Đổi tên topping trên MỌI sản phẩm (so khớp nameKey). Nếu tên mới trùng 1 topping
+   * khác đang có thì gộp: định lượng của topping đích được giữ, trạng thái hết hàng
+   * được chuyển theo topping nguồn.
+   */
+  async rename(dto: RenameToppingDto) {
+    const oldKey = toppingNameKey(dto.name);
+    const newName = dto.newName.trim().replace(/\s+/g, ' ');
+    const newKey = toppingNameKey(newName);
+    if (!oldKey || !newKey) {
+      throw new BadRequestException({
+        message: 'Tên topping không hợp lệ.',
+        code: 'TOPPING_NAME_INVALID',
+      });
+    }
+
+    const products = await this.prisma.product.findMany({
+      select: { id: true, toppings: true },
+    });
+    const touched = products.flatMap((p) => {
+      const arr = Array.isArray(p.toppings)
+        ? (p.toppings as Record<string, unknown>[])
+        : [];
+      let changed = false;
+      const next = arr.map((t) => {
+        if (toppingNameKey(String(t?.name ?? '')) !== oldKey) return t;
+        if (t.name === newName) return t;
+        changed = true;
+        return { ...t, name: newName };
+      });
+      return changed ? [{ id: p.id, toppings: next }] : [];
+    });
+
+    const isMerge = newKey !== oldKey;
+    const ops: Prisma.PrismaPromise<unknown>[] = touched.map((p) =>
+      this.prisma.product.update({
+        where: { id: p.id },
+        data: { toppings: p.toppings as Prisma.InputJsonValue },
+      }),
+    );
+
+    const oos = await this.prisma.globalOutOfStockTopping.findUnique({
+      where: { nameKey: oldKey },
+    });
+    if (oos) {
+      if (isMerge) {
+        ops.push(
+          this.prisma.globalOutOfStockTopping.deleteMany({
+            where: { nameKey: oldKey },
+          }),
+          this.prisma.globalOutOfStockTopping.upsert({
+            where: { nameKey: newKey },
+            create: { nameKey: newKey, name: newName },
+            update: { name: newName },
+          }),
+        );
+      } else {
+        ops.push(
+          this.prisma.globalOutOfStockTopping.update({
+            where: { nameKey: oldKey },
+            data: { name: newName },
+          }),
+        );
+      }
+    }
+
+    if (isMerge) {
+      const targetRecipeCount = await this.prisma.globalToppingRecipeItem.count(
+        { where: { nameKey: newKey } },
+      );
+      ops.push(
+        targetRecipeCount > 0
+          ? this.prisma.globalToppingRecipeItem.deleteMany({
+              where: { nameKey: oldKey },
+            })
+          : this.prisma.globalToppingRecipeItem.updateMany({
+              where: { nameKey: oldKey },
+              data: { nameKey: newKey },
+            }),
+      );
+    }
+
+    await this.prisma.$transaction(ops);
+
+    const productIds = touched.map((p) => p.id);
+    if (isMerge && productIds.length) {
+      await this.pricingService.recomputeQuietly({ productIds });
+    }
+    await Promise.all([
+      this.redis.del(OOS_TOPPING_KEY),
+      this.redis.delByPattern('ujcha:products:list:*'),
+    ]);
+    return { nameKey: newKey, name: newName, updatedProducts: productIds.length };
   }
 }

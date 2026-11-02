@@ -8,6 +8,7 @@ export type ProductTopping = {
   id: string
   name: string
   nameTranslation?: Record<string, string>
+  imageUrl?: string
   price: number
   isActive: boolean
 }

@@ -20,9 +20,10 @@ import {
   pollGrabWebLogin,
   startGrabWebLogin,
 } from "@/services/admin/grab-api";
-import { createAdminProduct, fetchAdminProducts } from "@/services/admin/products-api";
+import { createAdminProduct, fetchAdminProducts, updateAdminProduct } from "@/services/admin/products-api";
 import type {
   AdminCategory,
+  AdminProduct,
   CreateProductBody,
 } from "@/services/admin/types";
 
@@ -31,6 +32,7 @@ import type {
 type GrabModifierItem = {
   modifierItemID: string;
   modifierItemName: string;
+  imageURL?: string;
   priceInMin: number;
   nameTranslation: Record<string, string>;
   descriptionTranslation: Record<string, string>;
@@ -75,6 +77,124 @@ function str(v: unknown): string {
   return typeof v === "string" && v.trim() ? v.trim() : "";
 }
 
+function nameKey(name: string): string {
+  return name.trim().toLowerCase();
+}
+
+/** Name key for product de-dup: case/whitespace/punctuation-insensitive, keeps Vietnamese diacritics. */
+function productMatchKey(name: string): string {
+  return name
+    .normalize("NFC")
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
+    .trim();
+}
+
+type ToppingInput = NonNullable<CreateProductBody["toppings"]>[number];
+
+/** Same-name toppings take Grab's price/photo; Grab-only ones are appended; others are kept. */
+function mergeToppingsKeepExtras(
+  current: ToppingInput[],
+  grab: ToppingInput[],
+): { toppings: ToppingInput[]; changed: boolean } {
+  const grabByKey = new Map(grab.map(t => [nameKey(t.name), t]));
+  let changed = false;
+  const merged = current.map(t => {
+    const g = grabByKey.get(nameKey(t.name));
+    if (!g) return t;
+    grabByKey.delete(nameKey(t.name));
+    const next = {
+      ...t,
+      price: g.price,
+      imageUrl: g.imageUrl ?? t.imageUrl,
+      nameTranslation: t.nameTranslation && Object.keys(t.nameTranslation).length ? t.nameTranslation : g.nameTranslation,
+    };
+    if (next.price !== t.price || next.imageUrl !== t.imageUrl || next.nameTranslation !== t.nameTranslation) changed = true;
+    return next;
+  });
+  const appended = [...grabByKey.values()];
+  if (appended.length) changed = true;
+  return { toppings: [...merged, ...appended], changed };
+}
+
+type OptionGroupInput = NonNullable<CreateProductBody["optionGroups"]>[number];
+type OptionValueInput = OptionGroupInput["values"][number] & { isDefault?: boolean };
+
+/**
+ * Same-id/name groups take Grab's name & min/max; same-label values take Grab's surcharge
+ * while keeping isDefault/translations. Grab-only groups/values are appended; admin-added
+ * ones are kept.
+ */
+function mergeOptionGroupsKeepExtras(
+  current: OptionGroupInput[],
+  grab: OptionGroupInput[],
+): { optionGroups: OptionGroupInput[]; changed: boolean } {
+  const remaining = [...grab];
+  const takeGrabGroup = (g: OptionGroupInput) => {
+    const i = remaining.findIndex(x => (g.id && x.id === g.id) || nameKey(x.name) === nameKey(g.name));
+    return i >= 0 ? remaining.splice(i, 1)[0] : undefined;
+  };
+
+  const merged = current.map(old => {
+    const g = takeGrabGroup(old);
+    if (!g) return old;
+    const grabValues = [...g.values];
+    const values: OptionValueInput[] = (old.values as OptionValueInput[]).map(ov => {
+      const i = grabValues.findIndex(v => nameKey(v.label) === nameKey(ov.label));
+      if (i < 0) return ov;
+      const gv = grabValues.splice(i, 1)[0];
+      return {
+        ...ov,
+        priceDelta: gv.priceDelta,
+        nameTranslation: ov.nameTranslation && Object.keys(ov.nameTranslation).length ? ov.nameTranslation : gv.nameTranslation,
+        descriptionTranslation: ov.descriptionTranslation && Object.keys(ov.descriptionTranslation).length ? ov.descriptionTranslation : gv.descriptionTranslation,
+      };
+    });
+    return {
+      ...old,
+      name: g.name,
+      selectionMin: g.selectionMin,
+      selectionMax: g.selectionMax,
+      nameTranslation: old.nameTranslation && Object.keys(old.nameTranslation).length ? old.nameTranslation : g.nameTranslation,
+      values: [...values, ...grabValues],
+    };
+  });
+
+  const optionGroups = [...merged, ...remaining];
+  return { optionGroups, changed: JSON.stringify(optionGroups) !== JSON.stringify(current) };
+}
+
+type ProductMatch ={ product: AdminProduct; by: "sku" | "name" };
+
+function buildProductMatcher(products: AdminProduct[]) {
+  const bySku = new Map<string, AdminProduct>();
+  const byName = new Map<string, AdminProduct>();
+  for (const p of products) {
+    if (p.sku) bySku.set(p.sku.trim().toUpperCase(), p);
+    const k = productMatchKey(p.name);
+    if (k && !byName.has(k)) byName.set(k, p);
+  }
+  return (item: { itemID: string; itemName: string }): ProductMatch | null => {
+    const sku = bySku.get(`GRAB-${item.itemID}`.toUpperCase());
+    if (sku) return { product: sku, by: "sku" };
+    const named = byName.get(productMatchKey(item.itemName));
+    return named ? { product: named, by: "name" } : null;
+  };
+}
+
+function pickImageURL(o: Record<string, unknown>): string | undefined {
+  const direct = str(o.imageURL) || str(o.imageUrl) || str(o.image) || str(o.photoURL);
+  if (direct) return direct;
+  const photos = Array.isArray(o.photos) ? o.photos : Array.isArray(o.images) ? o.images : [];
+  const first = photos[0] as unknown;
+  if (typeof first === "string") return str(first) || undefined;
+  if (first && typeof first === "object") {
+    const p = first as Record<string, unknown>;
+    return str(p.url) || str(p.URL) || str(p.imageURL) || undefined;
+  }
+  return undefined;
+}
+
 /** Parse Grab's nameTranslation: { translation: { en, ko, zh } } → flat { en, ko, zh } */
 function parseGrabTranslation(raw: unknown): Record<string, string> {
   const out: Record<string, string> = {};
@@ -109,7 +229,7 @@ function normalizeModifierGroups(raw: unknown): GrabModifierGroup[] {
         typeof mi.price === "number" ? mi.price : 0;
       const itemNt = parseGrabTranslation(mi.nameTranslation);
       const itemDt = parseGrabTranslation(mi.descriptionTranslation);
-      return [{ modifierItemID: itemId, modifierItemName: itemName, priceInMin: price, nameTranslation: itemNt, descriptionTranslation: itemDt }];
+      return [{ modifierItemID: itemId, modifierItemName: itemName, imageURL: pickImageURL(mi), priceInMin: price, nameTranslation: itemNt, descriptionTranslation: itemDt }];
     });
 
     const groupNt = parseGrabTranslation(g.nameTranslation);
@@ -174,13 +294,7 @@ function normalizeGrabMenu(raw: unknown): GrabMenuData {
       const itemName = str(item.itemName) || str(item.name) || str(item.Name);
       if (!itemID || !itemName) continue;
 
-      let imageURL: string | undefined;
-      if (str(item.imageURL)) imageURL = str(item.imageURL);
-      else if (str(item.imageUrl)) imageURL = str(item.imageUrl);
-      else if (Array.isArray(item.photos) && (item.photos as unknown[]).length > 0) {
-        const p = (item.photos as Record<string, unknown>[])[0]!;
-        imageURL = str(p.url) || str(p.URL) || undefined;
-      }
+      const imageURL = pickImageURL(item);
 
       let priceInMin = 0;
       if (typeof item.priceInMin === "number") priceInMin = item.priceInMin;
@@ -221,6 +335,24 @@ function normalizeGrabMenu(raw: unknown): GrabMenuData {
     categories.push({ categoryID: categoryID || categoryName, categoryName, nameTranslation: catNt, items });
   }
 
+  // Grab modifiers usually carry no photo; the same topping is often also sold as a
+  // standalone item (e.g. "TOPPING" category) which does — borrow that image by name.
+  const itemImageByName = new Map<string, string>();
+  const sortedCats = [...categories].sort(
+    (a, b) => Number(b.categoryName.toUpperCase().includes("TOPPING")) - Number(a.categoryName.toUpperCase().includes("TOPPING")),
+  );
+  for (const cat of sortedCats) {
+    for (const it of cat.items) {
+      const k = nameKey(it.itemName);
+      if (it.imageURL && !itemImageByName.has(k)) itemImageByName.set(k, it.imageURL);
+    }
+  }
+  for (const g of modifierGroups) {
+    for (const mi of g.items) {
+      if (!mi.imageURL) mi.imageURL = itemImageByName.get(nameKey(mi.modifierItemName));
+    }
+  }
+
   console.log(`[GrabMenu] ${categories.length} cats, ${categories.reduce((n, c) => n + c.items.length, 0)} items, ${modifierGroups.length} modifier groups`);
   return { categories, modifierGroups };
 }
@@ -228,6 +360,7 @@ function normalizeGrabMenu(raw: unknown): GrabMenuData {
 // ─── Step machine ─────────────────────────────────────────────────────────────
 
 type Step = "login" | "preview" | "importing" | "done";
+type ImportMode = "all" | "toppings";
 
 interface Props {
   isOpen: boolean;
@@ -261,7 +394,12 @@ export function GrabImportDialog({ isOpen, onOpenChange, categories, onImported 
   const [showGroupClassifier, setShowGroupClassifier] = useState(true);
   const [status, setStatus] = useState<ImportStatus>({ phase: "", done: 0, total: 0, failed: 0 });
   const [importErrors, setImportErrors] = useState<string[]>([]);
-  const [skippedCount, setSkippedCount] = useState(0);
+  const [importResult, setImportResult] = useState<{ created: number; updated: number; toppingsUpdated: number; skipped: number } | null>(null);
+  const [updateToppingsOnNameMatch, setUpdateToppingsOnNameMatch] = useState(false);
+  const [importMode, setImportMode] = useState<ImportMode>("all");
+  const [existingProducts, setExistingProducts] = useState<AdminProduct[] | null>(null);
+  const [hideExisting, setHideExisting] = useState(false);
+  const [toppingSyncResult, setToppingSyncResult] = useState<{ updated: number; unchanged: number; unmatched: number } | null>(null);
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   const reset = useCallback(() => {
@@ -271,7 +409,9 @@ export function GrabImportDialog({ isOpen, onOpenChange, categories, onImported 
     setMenuData(null); setSelected(new Set()); setExpandedCats(new Set());
     setToppingCatIds(new Set()); setForceOptionGroupIDs(new Set());
     setStatus({ phase: "", done: 0, total: 0, failed: 0 });
-    setImportErrors([]); setSkippedCount(0);
+    setImportErrors([]); setImportResult(null); setUpdateToppingsOnNameMatch(false);
+    setImportMode("all"); setToppingSyncResult(null);
+    setExistingProducts(null); setHideExisting(false);
   }, []);
 
   useEffect(() => () => { if (pollRef.current) clearInterval(pollRef.current); }, []);
@@ -307,18 +447,26 @@ export function GrabImportDialog({ isOpen, onOpenChange, categories, onImported 
   const loadMenu = async (cookie: string, mid?: string, mgid?: string) => {
     setFetchError(null);
     try {
-      const raw = await fetchGrabMenu(cookie, mid, mgid);
+      const [raw, existing] = await Promise.all([
+        fetchGrabMenu(cookie, mid, mgid),
+        fetchAdminProducts().catch(() => null),
+      ]);
       const data = normalizeGrabMenu(raw);
       const hasAnyItem = data.categories.some(c => c.items.length > 0);
       if (!hasAnyItem) {
         setFetchError("Không tìm thấy sản phẩm nào"); setStarting(false); return;
       }
       setMenuData(data);
+      setExistingProducts(existing);
 
-      // Auto-select tất cả items (trừ categories rỗng)
-      const all = new Set<string>();
-      for (const cat of data.categories) for (const item of cat.items) all.add(item.itemID);
-      setSelected(all);
+      // Pre-select new items (create) and SKU matches (refresh); name-only matches are
+      // opt-in via "Cập nhật topping cho món trùng tên".
+      const match = buildProductMatcher(existing ?? []);
+      const initial = new Set<string>();
+      for (const cat of data.categories) for (const item of cat.items) {
+        if (match(item)?.by !== "name") initial.add(item.itemID);
+      }
+      setSelected(initial);
 
       // Auto-detect topping categories theo tên
       const toppingIds = new Set(
@@ -384,7 +532,71 @@ export function GrabImportDialog({ isOpen, onOpenChange, categories, onImported 
       }
     }
 
-    const activeCatNames = [...new Set(productItems.map(x => x.catName))];
+    const isOptionGrp = (g: GrabModifierGroup) =>
+      g.selectionRangeMin >= 1 || forceOptionGroupIDs.has(g.modifierGroupID);
+
+    const buildToppings = (item: GrabItem) =>
+      getItemModGroups(item)
+        .filter(g => !isOptionGrp(g))
+        .flatMap(g => g.items.map(ti => ({
+          id: ti.modifierItemID,
+          name: ti.modifierItemName,
+          ...(Object.keys(ti.nameTranslation).length ? { nameTranslation: ti.nameTranslation } : {}),
+          ...(Object.keys(ti.descriptionTranslation).length ? { descriptionTranslation: ti.descriptionTranslation } : {}),
+          ...(ti.imageURL ? { imageUrl: ti.imageURL } : {}),
+          price: ti.priceInMin,
+          isActive: true,
+        })));
+
+    const buildOptionGroups = (item: GrabItem) =>
+      getItemModGroups(item)
+        .filter(isOptionGrp)
+        .map(g => ({
+          id: g.modifierGroupID,
+          name: g.modifierGroupName,
+          ...(Object.keys(g.nameTranslation).length ? { nameTranslation: g.nameTranslation } : {}),
+          selectionMin: g.selectionRangeMin,
+          selectionMax: g.selectionRangeMax,
+          values: g.items.map(v => ({
+            label: v.modifierItemName,
+            priceDelta: v.priceInMin,
+            ...(Object.keys(v.nameTranslation).length ? { nameTranslation: v.nameTranslation } : {}),
+            ...(Object.keys(v.descriptionTranslation).length ? { descriptionTranslation: v.descriptionTranslation } : {}),
+          })),
+        }));
+
+    if (importMode === "toppings") {
+      await syncToppingsOnly(productItems.map(x => x.item), buildToppings);
+      return;
+    }
+
+    // Fresh snapshot at import time — the preview copy may be stale.
+    setStatus({ phase: "Rà soát sản phẩm đã có…", done: 0, total: 1, failed: 0 });
+    let latestProducts = existingProducts ?? [];
+    try { latestProducts = await fetchAdminProducts(); } catch { /* fall back to preview snapshot */ }
+    const match = buildProductMatcher(latestProducts);
+
+    const toCreate: ImportItem[] = [];
+    const toUpdate: { item: GrabItem; product: AdminProduct }[] = [];
+    const toToppingUpdate: { item: GrabItem; product: AdminProduct }[] = [];
+    let skippedByName = 0;
+    const seenInBatch = new Set<string>();
+    for (const x of productItems) {
+      const m = match(x.item);
+      if (m?.by === "sku") { toUpdate.push({ item: x.item, product: m.product }); continue; }
+      if (m?.by === "name") {
+        if (updateToppingsOnNameMatch) toToppingUpdate.push({ item: x.item, product: m.product });
+        else skippedByName++;
+        continue;
+      }
+      // Grab sometimes lists the same dish in several categories.
+      const k = productMatchKey(x.item.itemName);
+      if (seenInBatch.has(k)) { skippedByName++; continue; }
+      seenInBatch.add(k);
+      toCreate.push(x);
+    }
+
+    const activeCatNames = [...new Set(toCreate.map(x => x.catName))];
 
     // ── Phase 1: categories ───────────────────────────────────────────────
     setStatus({ phase: "Đang tạo danh mục…", done: 0, total: activeCatNames.length, failed: 0 });
@@ -407,26 +619,59 @@ export function GrabImportDialog({ isOpen, onOpenChange, categories, onImported 
       setStatus(p => ({ ...p, done: p.done + 1 }));
     }
 
-    // ── Phase 2: products (with inline optionGroups + toppings) ──────────
-    // Pre-fetch existing GRAB SKUs to skip duplicates silently
-    setStatus({ phase: "Kiểm tra sản phẩm đã có…", done: 0, total: 1, failed: 0 });
-    const existingSKUs = new Set<string>();
-    try {
-      const existing = await fetchAdminProducts({ q: "GRAB-" });
-      for (const p of existing) { if (p.sku) existingSKUs.add(p.sku); }
-    } catch { /* ignore — will just try to create all */ }
-
-    let skipped = 0;
-    setStatus({ phase: "Đang nhập sản phẩm…", done: 0, total: productItems.length, failed: 0 });
     let failed = 0;
 
-    for (const { item, catName } of productItems) {
-      // Skip already-imported products silently
-      if (existingSKUs.has(`GRAB-${item.itemID}`)) {
-        skipped++;
+    // ── Phase 2: SKU matches → merge Grab's options + toppings into the product,
+    // keeping anything the admin added by hand.
+    setStatus({ phase: "Đang cập nhật option & topping…", done: 0, total: toUpdate.length, failed: 0 });
+    let updatedCount = 0;
+    for (const { item, product } of toUpdate) {
+      const opt = mergeOptionGroupsKeepExtras(product.optionGroups ?? [], buildOptionGroups(item));
+      const top = mergeToppingsKeepExtras(product.toppings ?? [], buildToppings(item));
+      if (!opt.changed && !top.changed) {
+        skippedByName++;
         setStatus(p => ({ ...p, done: p.done + 1 }));
         continue;
       }
+      try {
+        await updateAdminProduct(product.id, {
+          ...(opt.changed ? { optionGroups: opt.optionGroups } : {}),
+          ...(top.changed ? { toppings: top.toppings } : {}),
+        });
+        updatedCount++;
+        setStatus(p => ({ ...p, done: p.done + 1 }));
+      } catch (e: unknown) {
+        failed++;
+        const msg = (e as { response?: { data?: { message?: string } } })?.response?.data?.message ?? product.name;
+        errors.push(`Cập nhật ${product.name}: ${String(msg)}`);
+        setStatus(p => ({ ...p, done: p.done + 1, failed: p.failed + 1 }));
+      }
+    }
+
+    // ── Phase 2b: name-only matches (product not created from Grab) → merge toppings,
+    // keeping any toppings the admin added by hand. Options are left untouched.
+    setStatus({ phase: "Đang cập nhật topping món trùng tên…", done: 0, total: toToppingUpdate.length, failed: 0 });
+    let toppingsUpdatedCount = 0;
+    for (const { item, product } of toToppingUpdate) {
+      const { toppings, changed } = mergeToppingsKeepExtras(product.toppings ?? [], buildToppings(item));
+      if (!changed) { skippedByName++; setStatus(p => ({ ...p, done: p.done + 1 })); continue; }
+      try {
+        await updateAdminProduct(product.id, { toppings });
+        toppingsUpdatedCount++;
+        setStatus(p => ({ ...p, done: p.done + 1 }));
+      } catch (e: unknown) {
+        failed++;
+        const msg = (e as { response?: { data?: { message?: string } } })?.response?.data?.message ?? product.name;
+        errors.push(`Topping ${product.name}: ${String(msg)}`);
+        setStatus(p => ({ ...p, done: p.done + 1, failed: p.failed + 1 }));
+      }
+    }
+
+    // ── Phase 3: create new products ──────────────────────────────────────
+    setStatus({ phase: "Đang nhập sản phẩm mới…", done: 0, total: toCreate.length, failed: 0 });
+    let createdCount = 0;
+
+    for (const { item, catName } of toCreate) {
       const categoryId = catIdMap[catName];
       if (!categoryId) {
         failed++;
@@ -434,38 +679,8 @@ export function GrabImportDialog({ isOpen, onOpenChange, categories, onImported 
         continue;
       }
 
-      const itemModGroups = getItemModGroups(item);
-
-      // A group is an optionGroup if required (min>=1) OR manually forced by user
-      const isOptionGrp = (g: GrabModifierGroup) =>
-        g.selectionRangeMin >= 1 || forceOptionGroupIDs.has(g.modifierGroupID);
-
-      const optionGroups = itemModGroups
-        .filter(isOptionGrp)
-        .map(g => ({
-          id: g.modifierGroupID,
-          name: g.modifierGroupName,
-          ...(Object.keys(g.nameTranslation).length ? { nameTranslation: g.nameTranslation } : {}),
-          selectionMin: g.selectionRangeMin,
-          selectionMax: g.selectionRangeMax,
-          values: g.items.map(v => ({
-            label: v.modifierItemName,
-            priceDelta: v.priceInMin,
-            ...(Object.keys(v.nameTranslation).length ? { nameTranslation: v.nameTranslation } : {}),
-            ...(Object.keys(v.descriptionTranslation).length ? { descriptionTranslation: v.descriptionTranslation } : {}),
-          })),
-        }));
-
-      const toppings = itemModGroups
-        .filter(g => !isOptionGrp(g))
-        .flatMap(g => g.items.map(ti => ({
-          id: ti.modifierItemID,
-          name: ti.modifierItemName,
-          ...(Object.keys(ti.nameTranslation).length ? { nameTranslation: ti.nameTranslation } : {}),
-          ...(Object.keys(ti.descriptionTranslation).length ? { descriptionTranslation: ti.descriptionTranslation } : {}),
-          price: ti.priceInMin,
-          isActive: true,
-        })));
+      const optionGroups = buildOptionGroups(item);
+      const toppings = buildToppings(item);
 
       const body: CreateProductBody = {
         categoryId,
@@ -483,6 +698,7 @@ export function GrabImportDialog({ isOpen, onOpenChange, categories, onImported 
       };
       try {
         await createAdminProduct(body);
+        createdCount++;
         setStatus(p => ({ ...p, done: p.done + 1 }));
       } catch (e: unknown) {
         failed++;
@@ -493,10 +709,73 @@ export function GrabImportDialog({ isOpen, onOpenChange, categories, onImported 
     }
 
     setImportErrors(errors);
-    setSkippedCount(skipped);
-    setStatus(p => ({ ...p, failed, total: p.total - skipped }));
+    setImportResult({ created: createdCount, updated: updatedCount, toppingsUpdated: toppingsUpdatedCount, skipped: skippedByName });
+    setStatus(p => ({ ...p, failed }));
     setStep("done");
-    if (productItems.length - failed - skipped > 0) onImported();
+    if (createdCount + updatedCount + toppingsUpdatedCount > 0) onImported();
+  };
+
+  // Toppings-only mode: never creates products/categories. Matches each selected Grab
+  // item to an existing UjCha product (GRAB-SKU first, then name) and merges toppings:
+  // same-name toppings get Grab's price/photo, unknown ones are appended.
+  const syncToppingsOnly = async (
+    items: GrabItem[],
+    buildToppings: (item: GrabItem) => NonNullable<CreateProductBody["toppings"]>,
+  ) => {
+    const errors: string[] = [];
+    setStatus({ phase: "Đang tải sản phẩm hiện có…", done: 0, total: 1, failed: 0 });
+    let allProducts: AdminProduct[] = [];
+    try {
+      allProducts = await fetchAdminProducts();
+    } catch (e) {
+      setImportErrors([e instanceof Error ? e.message : String(e)]);
+      setStatus({ phase: "", done: 0, total: 0, failed: 1 });
+      setStep("done");
+      return;
+    }
+    const match = buildProductMatcher(allProducts);
+
+    let updated = 0, unchanged = 0, unmatched = 0, failed = 0;
+    setStatus({ phase: "Đang đồng bộ topping…", done: 0, total: items.length, failed: 0 });
+
+    for (const item of items) {
+      const product = match(item)?.product;
+      const grabToppings = buildToppings(item);
+      if (!product) {
+        unmatched++;
+        setStatus(p => ({ ...p, done: p.done + 1 }));
+        continue;
+      }
+      if (grabToppings.length === 0) {
+        unchanged++;
+        setStatus(p => ({ ...p, done: p.done + 1 }));
+        continue;
+      }
+
+      const { toppings: mergedToppings, changed } = mergeToppingsKeepExtras(product.toppings ?? [], grabToppings);
+
+      if (!changed) {
+        unchanged++;
+        setStatus(p => ({ ...p, done: p.done + 1 }));
+        continue;
+      }
+      try {
+        await updateAdminProduct(product.id, { toppings: mergedToppings });
+        updated++;
+        setStatus(p => ({ ...p, done: p.done + 1 }));
+      } catch (e: unknown) {
+        failed++;
+        const msg = (e as { response?: { data?: { message?: string } } })?.response?.data?.message ?? product.name;
+        errors.push(String(msg));
+        setStatus(p => ({ ...p, done: p.done + 1, failed: p.failed + 1 }));
+      }
+    }
+
+    setImportErrors(errors);
+    setToppingSyncResult({ updated, unchanged, unmatched });
+    setStatus(p => ({ ...p, failed }));
+    setStep("done");
+    if (updated > 0) onImported();
   };
 
   // ── Computed ──────────────────────────────────────────────────────────────
@@ -522,6 +801,42 @@ export function GrabImportDialog({ isOpen, onOpenChange, categories, onImported 
     }
     return { productSelected: ps, toppingSelected: ts };
   }, [menuData, selected, toppingCatIds]);
+
+  const matchByItemID = useMemo(() => {
+    const out = new Map<string, ProductMatch>();
+    if (!menuData || !existingProducts) return out;
+    const match = buildProductMatcher(existingProducts);
+    for (const cat of menuData.categories) for (const item of cat.items) {
+      const m = match(item);
+      if (m) out.set(item.itemID, m);
+    }
+    return out;
+  }, [menuData, existingProducts]);
+
+  const matchStats = useMemo(() => {
+    let fresh = 0, sku = 0, name = 0;
+    for (const cat of menuData?.categories ?? []) {
+      if (toppingCatIds.has(cat.categoryID)) continue;
+      for (const item of cat.items) {
+        if (!selected.has(item.itemID)) continue;
+        const m = matchByItemID.get(item.itemID);
+        if (!m) fresh++; else if (m.by === "sku") sku++; else name++;
+      }
+    }
+    return { fresh, sku, name };
+  }, [menuData, selected, toppingCatIds, matchByItemID]);
+
+  const toggleUpdateOnNameMatch = (on: boolean) => {
+    setUpdateToppingsOnNameMatch(on);
+    const nameMatchIDs = [...matchByItemID].filter(([, m]) => m.by === "name").map(([id]) => id);
+    setSelected(prev => {
+      const next = new Set(prev);
+      for (const id of nameMatchIDs) {
+        if (on) next.add(id); else next.delete(id);
+      }
+      return next;
+    });
+  };
 
   const toggleItem = (id: string) => setSelected(prev => {
     const next = new Set(prev); next.has(id) ? next.delete(id) : next.add(id); return next;
@@ -616,21 +931,90 @@ export function GrabImportDialog({ isOpen, onOpenChange, categories, onImported 
               {step === "preview" && menuData && (
                 <div className="flex flex-col gap-4">
 
-                  {/* ── Stats bar ── */}
-                  <div className="grid grid-cols-3 gap-2">
-                    <div className="rounded-xl bg-[#f0f7f4] p-3 text-center">
-                      <p className="text-lg font-bold text-[#1a3c34]">{menuData.categories.length}</p>
-                      <p className="text-[10px] text-foreground/50">Tổng danh mục</p>
-                    </div>
-                    <div className="rounded-xl bg-green-50 p-3 text-center">
-                      <p className="text-lg font-bold text-green-700">{productSelected}</p>
-                      <p className="text-[10px] text-green-600">Sản phẩm chọn</p>
-                    </div>
-                    <div className="rounded-xl bg-amber-50 p-3 text-center">
-                      <p className="text-lg font-bold text-amber-700">{toppingSelected}</p>
-                      <p className="text-[10px] text-amber-600">Topping chọn</p>
+                  <div>
+                    <p className="mb-2 text-[10px] font-semibold uppercase tracking-[0.2em] text-muted">Chế độ nhập</p>
+                    <div role="radiogroup" aria-label="Chế độ nhập" className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                      {([
+                        { value: "all", title: "Sản phẩm + topping", desc: "Tạo món chưa có. Món khớp SKU được gộp option & topping từ Grab (giá phụ thu, ảnh, lựa chọn mới) — giữ nguyên phần bạn tự thêm." },
+                        { value: "toppings", title: "Chỉ topping", desc: "Không tạo sản phẩm. Cập nhật giá, ảnh và thêm topping còn thiếu cho sản phẩm đã có (khớp SKU hoặc tên)." },
+                      ] as const).map(opt => {
+                        const active = importMode === opt.value;
+                        return (
+                          <button
+                            key={opt.value}
+                            type="button"
+                            role="radio"
+                            aria-checked={active}
+                            onClick={() => {
+                              setImportMode(opt.value);
+                              // Toppings-only can't act on unmatched items, so select exactly the matched ones.
+                              if (opt.value === "toppings") setSelected(new Set(matchByItemID.keys()));
+                            }}
+                            className={`rounded-2xl border p-3 text-left transition ${active ? "border-[#1a3c34] bg-[#1a3c34]/[0.04] ring-1 ring-[#1a3c34]" : "border-black/10 bg-white hover:border-black/16"}`}
+                          >
+                            <span className="flex items-center gap-2">
+                              <span className={`flex size-4 shrink-0 items-center justify-center rounded-full border-2 ${active ? "border-[#1a3c34]" : "border-black/20"}`}>
+                                {active && <span className="size-1.5 rounded-full bg-[#1a3c34]" />}
+                              </span>
+                              <span className="text-sm font-semibold text-foreground">{opt.title}</span>
+                            </span>
+                            <span className="mt-1 block pl-6 text-xs text-muted">{opt.desc}</span>
+                          </button>
+                        );
+                      })}
                     </div>
                   </div>
+
+                  {/* ── Stats bar ── */}
+                  <div className="grid grid-cols-3 gap-2">
+                    <div className="rounded-xl bg-green-50 p-3 text-center">
+                      <p className="text-lg font-bold text-green-700">{importMode === "toppings" ? 0 : matchStats.fresh}</p>
+                      <p className="text-[10px] text-green-600">Tạo mới</p>
+                    </div>
+                    <div className="rounded-xl bg-blue-50 p-3 text-center">
+                      <p className="text-lg font-bold text-blue-700">{matchStats.sku}</p>
+                      <p className="text-[10px] text-blue-600">Khớp SKU · cập nhật</p>
+                    </div>
+                    <div className="rounded-xl bg-amber-50 p-3 text-center">
+                      <p className="text-lg font-bold text-amber-700">{[...matchByItemID.values()].filter(m => m.by === "name").length}</p>
+                      <p className="text-[10px] text-amber-600">Trùng tên</p>
+                    </div>
+                  </div>
+
+                  {existingProducts === null && (
+                    <div className="flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
+                      <AlertCircle className="mt-0.5 size-3.5 shrink-0" />
+                      Không tải được danh sách sản phẩm hiện có — sẽ rà lại khi bấm nhập.
+                    </div>
+                  )}
+
+                  {importMode === "all" && (
+                    <div className="flex flex-col gap-2 rounded-2xl border border-black/8 p-3">
+                      <label className="flex cursor-pointer items-start gap-2.5">
+                        <input
+                          type="checkbox"
+                          checked={updateToppingsOnNameMatch}
+                          onChange={e => toggleUpdateOnNameMatch(e.target.checked)}
+                          className="mt-0.5 size-4 accent-[#1a3c34]"
+                        />
+                        <span>
+                          <span className="block text-sm font-semibold text-foreground">Cập nhật topping cho món trùng tên</span>
+                          <span className="block text-xs text-muted">
+                            Món đã có trong UjCha (cùng tên, khác SKU) sẽ được cập nhật giá/ảnh topping và thêm topping còn thiếu. Tắt thì bỏ qua các món này.
+                          </span>
+                        </span>
+                      </label>
+                      <label className="flex cursor-pointer items-center gap-2.5">
+                        <input
+                          type="checkbox"
+                          checked={hideExisting}
+                          onChange={e => setHideExisting(e.target.checked)}
+                          className="size-4 accent-[#1a3c34]"
+                        />
+                        <span className="text-sm text-foreground/70">Chỉ hiện món chưa có</span>
+                      </label>
+                    </div>
+                  )}
 
                   {/* Chọn tất cả / Bỏ chọn */}
                   <div className="flex items-center justify-between rounded-xl bg-[#f0f7f4] px-4 py-2.5">
@@ -829,8 +1213,9 @@ export function GrabImportDialog({ isOpen, onOpenChange, categories, onImported 
                           {/* Items list */}
                           {!isEmpty && expanded && (
                             <div className="divide-y divide-black/[0.04]">
-                              {catItems.map(item => {
+                              {catItems.filter(item => !(hideExisting && importMode === "all" && matchByItemID.has(item.itemID))).map(item => {
                                 const checked = selected.has(item.itemID);
+                                const existingMatch = isTopping ? undefined : matchByItemID.get(item.itemID);
                                 const resolvedGroups = item.modifierGroupIDs
                                   .map(id => modGroupMap.get(id))
                                   .filter((g): g is GrabModifierGroup => !!g);
@@ -871,6 +1256,21 @@ export function GrabImportDialog({ isOpen, onOpenChange, categories, onImported 
                                     {/* Info */}
                                     <div className="min-w-0 flex-1">
                                       <p className="truncate text-sm font-semibold text-foreground">{item.itemName}</p>
+                                      {!isTopping && (
+                                        existingMatch?.by === "sku" ? (
+                                          <span className="mt-0.5 inline-flex rounded-full bg-blue-50 px-2 py-0.5 text-[10px] font-semibold text-blue-700 ring-1 ring-blue-200">
+                                            Khớp SKU · gộp option & topping
+                                          </span>
+                                        ) : existingMatch?.by === "name" ? (
+                                          <span className="mt-0.5 inline-flex max-w-full truncate rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-semibold text-amber-700 ring-1 ring-amber-200">
+                                            Trùng tên “{existingMatch.product.name}” · {updateToppingsOnNameMatch || importMode === "toppings" ? "cập nhật topping" : "bỏ qua"}
+                                          </span>
+                                        ) : importMode === "all" ? (
+                                          <span className="mt-0.5 inline-flex rounded-full bg-green-50 px-2 py-0.5 text-[10px] font-semibold text-green-700 ring-1 ring-green-200">
+                                            Mới
+                                          </span>
+                                        ) : null
+                                      )}
                                       {item.description && (
                                         <p className="mt-0.5 line-clamp-1 text-xs text-foreground/45">{item.description}</p>
                                       )}
@@ -910,7 +1310,11 @@ export function GrabImportDialog({ isOpen, onOpenChange, categories, onImported 
                                                 Topping
                                               </span>
                                               {allToppingItems.map(ti => (
-                                                <span key={ti.modifierItemID} className="rounded-full border border-amber-100 bg-amber-50/60 px-2 py-0.5 text-[10px] text-amber-800">
+                                                <span key={ti.modifierItemID} className="inline-flex items-center gap-1 rounded-full border border-amber-100 bg-amber-50/60 px-2 py-0.5 text-[10px] text-amber-800">
+                                                  {ti.imageURL && (
+                                                    // eslint-disable-next-line @next/next/no-img-element
+                                                    <img src={ti.imageURL} alt="" className="-ml-1 size-4 rounded-full object-cover" />
+                                                  )}
                                                   {ti.modifierItemName}{ti.priceInMin > 0 ? ` +${ti.priceInMin.toLocaleString("vi-VN")}₫` : ""}
                                                 </span>
                                               ))}
@@ -959,11 +1363,22 @@ export function GrabImportDialog({ isOpen, onOpenChange, categories, onImported 
               {step === "done" && (
                 <div className="flex flex-col items-center gap-4 py-6">
                   <CheckCircle2 className="size-12 text-emerald-500" />
+                  {toppingSyncResult ? (
+                    <div className="text-center">
+                      <p className="text-lg font-bold">Đã cập nhật topping cho {toppingSyncResult.updated} sản phẩm</p>
+                      {toppingSyncResult.unchanged > 0 && <p className="mt-1 text-sm text-foreground/50">{toppingSyncResult.unchanged} sản phẩm không có thay đổi</p>}
+                      {toppingSyncResult.unmatched > 0 && <p className="mt-1 text-sm text-amber-700">{toppingSyncResult.unmatched} món Grab chưa có sản phẩm tương ứng trong UjCha — bỏ qua</p>}
+                      {status.failed > 0 && <p className="mt-1 text-sm text-red-600">{status.failed} lỗi</p>}
+                    </div>
+                  ) : (
                   <div className="text-center">
-                    <p className="text-lg font-bold">Đã nhập {status.total - status.failed} mục thành công</p>
-                    {skippedCount > 0 && <p className="mt-1 text-sm text-foreground/50">{skippedCount} sản phẩm bỏ qua (đã tồn tại)</p>}
+                    <p className="text-lg font-bold">Đã tạo {importResult?.created ?? 0} sản phẩm mới</p>
+                    {!!importResult?.updated && <p className="mt-1 text-sm text-[#1a3c34]">Cập nhật option & topping cho {importResult.updated} sản phẩm khớp SKU</p>}
+                    {!!importResult?.toppingsUpdated && <p className="mt-1 text-sm text-[#1a3c34]">Cập nhật topping cho {importResult.toppingsUpdated} sản phẩm trùng tên</p>}
+                    {!!importResult?.skipped && <p className="mt-1 text-sm text-foreground/50">{importResult.skipped} món bỏ qua (trùng tên / không thay đổi)</p>}
                     {status.failed > 0 && <p className="mt-1 text-sm text-red-600">{status.failed} lỗi</p>}
                   </div>
+                  )}
                   {importErrors.length > 0 && (
                     <div className="w-full rounded-xl border border-red-100 bg-red-50 p-3">
                       <p className="mb-1.5 text-xs font-semibold text-red-700">Chi tiết lỗi:</p>
@@ -996,13 +1411,21 @@ export function GrabImportDialog({ isOpen, onOpenChange, categories, onImported 
                 <>
                   <Button variant="ghost" onPress={() => setStep("login")} className="rounded-full">← Quay lại</Button>
                   <Button
-                    isDisabled={selected.size === 0}
+                    isDisabled={importMode === "toppings" ? productSelected === 0 : selected.size === 0}
                     onPress={() => void handleImport()}
                     className="rounded-full bg-[#1a3c34] font-semibold text-white"
                   >
-                    Nhập {productSelected > 0 ? `${productSelected} sp` : ""}
-                    {productSelected > 0 && toppingSelected > 0 ? " · " : ""}
-                    {toppingSelected > 0 ? `${toppingSelected} topping` : ""} →
+                    {importMode === "toppings" ? (
+                      <>Đồng bộ topping cho {productSelected} sp →</>
+                    ) : (
+                      <>
+                        {[
+                          matchStats.fresh > 0 && `Tạo ${matchStats.fresh}`,
+                          matchStats.sku > 0 && `Cập nhật ${matchStats.sku}`,
+                          updateToppingsOnNameMatch && matchStats.name > 0 && `Topping ${matchStats.name}`,
+                        ].filter(Boolean).join(" · ") || "Nhập"} →
+                      </>
+                    )}
                   </Button>
                 </>
               )}
