@@ -4,12 +4,12 @@ import {
   Injectable,
   Logger,
   NotFoundException,
+  UnauthorizedException,
 } from '@nestjs/common';
 import { Cron, CronExpression } from '@nestjs/schedule';
 import { GroupCollectionEntryStatus, GroupOrderStatus, OrderStatus, Prisma } from '@prisma/client';
-import { randomBytes } from 'node:crypto';
-import { qrOnlyPngUrl } from '../../helper/vietqr';
-import { qrMatrixFromPng } from '../../helper/png-qr';
+import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { isSepayBankCode, supportsSepayWebhook } from '../../helper/vietqr';
 import { buildXlsx } from '../../helper/xlsx';
 import { PrismaService } from '../prisma/prisma.service';
 import { GroupOrderGateway } from './group-order.gateway';
@@ -38,13 +38,22 @@ function transferContent(code: string, name: string): string {
   return `${code} ${plain}`.slice(0, 25).trim();
 }
 
+/** Tên chủ tài khoản như ngân hàng hiển thị: in hoa, không dấu. */
+export function normalizeAccountName(name: string): string {
+  return name
+    .normalize('NFD')
+    .replace(/[̀-ͯ]/g, '')
+    .replace(/đ/g, 'd')
+    .replace(/Đ/g, 'D')
+    .replace(/[^a-zA-Z ]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toUpperCase();
+}
+
 const SHEET_TITLE = 'Thu tiền';
 /** Dòng dữ liệu đầu tiên (1-based); phía trên là thông tin tài khoản, tổng và tiêu đề cột. */
 const SHEET_FIRST_DATA_ROW = 7;
-/** Cột "Mã QR" gồm nhiều cột hẹp, mỗi cột = 1 chấm QR (đủ cho mã tới 41×41 + viền). */
-const QR_COLS = 45;
-const QR_MODULE_PX = 5;
-const QR_QUIET = 2;
 /** Vị trí cột (0-based). Thành viên chỉ sửa được cột `tick`. */
 const SHEET_COL = {
   index: 0,
@@ -52,11 +61,28 @@ const SHEET_COL = {
   items: 2,
   amount: 3,
   qr: 4,
-  content: 4 + QR_COLS,
-  tick: 5 + QR_COLS,
-  status: 6 + QR_COLS,
-  paidAt: 7 + QR_COLS,
+  content: 5,
+  tick: 6,
+  status: 7,
+  paidAt: 8,
 } as const;
+
+/**
+ * Kiểu QR trên bảng: `per_member` — mỗi người một QR điền sẵn số tiền + nội dung;
+ * `single` — một QR tài khoản chung, người chuyển tự nhập số tiền.
+ */
+export const SHEET_QR_MODES = ['per_member', 'single'] as const;
+export type SheetQrMode = (typeof SHEET_QR_MODES)[number];
+
+/**
+ * Trang QR trên web. Sheets chặn IMAGE() với file tạo qua API nên bảng chỉ gắn link:
+ * điện thoại bấm vào mở trang để lưu ảnh QR, PC rê chuột thấy link rồi bấm mở.
+ */
+export function collectQrPageUrl(token: string, code?: string): string {
+  const base = (process.env.APP_PUBLIC_URL ?? 'http://localhost:3000').replace(/\/+$/, '');
+  const url = `${base}/group-order/${encodeURIComponent(token)}/collect/qr`;
+  return code ? `${url}?code=${encodeURIComponent(code)}` : url;
+}
 
 function colLetter(i: number): string {
   let out = '';
@@ -71,8 +97,6 @@ const SYNC_DEBOUNCE_MS = 1500;
 const COLLECTION_SHEET_GRID_ID = 0;
 /** Tab "Mã QR" riêng của bản trước — giờ QR nằm ngay trong dòng của từng người. */
 const LEGACY_QR_GRID_ID = 1;
-/** Mã QR mở quá lâu thì tự thu gọn, để bảng không còn nhiều mã cùng hiện. */
-const QR_OPEN_MAX_MS = 3 * 60 * 1000;
 
 const VN_DATE = new Intl.DateTimeFormat('vi-VN', {
   timeZone: 'Asia/Ho_Chi_Minh',
@@ -80,6 +104,7 @@ const VN_DATE = new Intl.DateTimeFormat('vi-VN', {
   month: '2-digit',
   year: 'numeric',
 });
+const VN_MONEY = new Intl.NumberFormat('vi-VN');
 const VN_DATETIME = new Intl.DateTimeFormat('vi-VN', {
   timeZone: 'Asia/Ho_Chi_Minh',
   hour: '2-digit',
@@ -127,6 +152,38 @@ export function sheetCleanupReason(
   return null;
 }
 
+/** Thiếu chừng này vẫn coi là đủ (app ngân hàng làm tròn, phí lẻ). */
+const UNDERPAID_TOLERANCE = 1000;
+
+/** Ngân hàng hay đổi khoảng trắng/gạch nối hoặc viết thường nội dung — chỉ so chữ và số. */
+function normalizeForMatch(s: string): string {
+  return s.toUpperCase().replace(/[^A-Z0-9]/g, '');
+}
+
+/** Payload webhook SePay (chỉ các trường dùng tới). */
+export interface SepayHostWebhookPayload {
+  id: number | string;
+  transferType: string;
+  transferAmount: number;
+  content?: string | null;
+  code?: string | null;
+  accountNumber?: string | null;
+  transactionDate?: string | null;
+}
+
+/** URL chủ nhóm dán vào SePay → Webhooks. */
+export function hostWebhookUrl(webhookToken: string): string {
+  const base = (process.env.APP_URL ?? 'http://localhost:5000').replace(/\/+$/, '');
+  return `${base}/webhooks/sepay/host/${webhookToken}`;
+}
+
+/** SePay gửi giờ Việt Nam không kèm múi giờ ("2026-11-02 14:02:37"). */
+function parseSepayDate(s: string | null | undefined): Date | null {
+  if (!s) return null;
+  const d = new Date(/[zZ]|[+-]\d{2}:?\d{2}$/.test(s) ? s : `${s.replace(' ', 'T')}+07:00`);
+  return Number.isNaN(d.getTime()) ? null : d;
+}
+
 function fail(code: string, message: string): never {
   throw new BadRequestException({ code, message });
 }
@@ -137,18 +194,16 @@ type CollectionWithEntries = Prisma.GroupCollectionGetPayload<{
 
 /**
  * Phòng thu tiền cho đơn "chủ trả": thành viên chuyển khoản trả lại chủ nhóm vào tài khoản
- * cá nhân của chủ. Hệ thống không theo dõi được tài khoản cá nhân, nên trạng thái đi theo
- * hai bước: thành viên báo đã chuyển → chủ nhóm xác nhận; cả phòng thấy realtime.
+ * cá nhân của chủ. Mặc định xác nhận tay: thành viên báo đã chuyển → chủ nhóm xác nhận.
+ * Tuỳ chọn: chủ nhóm nối SePay của tài khoản đó (1 lần cho mọi đơn) → webhook tự xác nhận theo mã.
  */
 @Injectable()
 export class GroupCollectionService {
   private readonly logger = new Logger(GroupCollectionService.name);
   private readonly pendingSync = new Map<string, NodeJS.Timeout>();
-  /** Ma trận QR theo URL ảnh — cùng số tiền + nội dung thì không tải lại. */
-  private readonly qrCache = new Map<string, boolean[][]>();
   private readonly checkedLegacyTab = new Set<string>();
-  /** Lúc thấy nhóm mã QR của một khoản thu bắt đầu mở (theo mã khoản thu). */
-  private readonly qrOpenSince = new Map<string, number>();
+  /** Quyền "ai có link" đã đặt cho từng file — tránh gọi Drive mỗi lần đồng bộ. */
+  private readonly linkRole = new Map<string, 'reader' | 'writer'>();
 
   constructor(
     private readonly prisma: PrismaService,
@@ -159,7 +214,169 @@ export class GroupCollectionService {
 
   async getPayoutProfile(userId: string) {
     const p = await this.prisma.hostPayoutProfile.findUnique({ where: { userId } });
-    return p ? { bankCode: p.bankCode, accountNumber: p.accountNumber } : null;
+    if (!p) return null;
+    const on = !!(p.webhookToken && p.webhookSecret);
+    return {
+      bankCode: p.bankCode,
+      accountNumber: p.accountNumber,
+      accountName: p.accountName ?? '',
+      autoConfirm: {
+        enabled: on,
+        webhookUrl: on ? hostWebhookUrl(p.webhookToken!) : null,
+        apiKey: on ? p.webhookSecret : null,
+        lastWebhookAt: on ? p.lastWebhookAt?.toISOString() ?? null : null,
+      },
+    };
+  }
+
+  /**
+   * Bật tự xác nhận: tạo URL webhook + API key để chủ nhóm dán vào SePay một lần — áp dụng cho
+   * mọi đơn nhóm sau này của người đó. Gọi lại = tạo key mới (key cũ hết hiệu lực), URL giữ nguyên.
+   */
+  async enableAutoConfirm(userId: string) {
+    const p = await this.prisma.hostPayoutProfile.findUnique({ where: { userId } });
+    if (!p) {
+      fail('GROUP_COLLECTION_PROFILE_REQUIRED', 'Mở phòng thu tiền với tài khoản nhận tiền trước khi bật tự xác nhận.');
+    }
+    if (!supportsSepayWebhook(p.bankCode)) {
+      fail('GROUP_COLLECTION_BANK_NO_WEBHOOK', 'SePay chưa hỗ trợ tự xác nhận cho ngân hàng này. Đổi sang ngân hàng khác để bật.');
+    }
+    await this.prisma.hostPayoutProfile.update({
+      where: { userId },
+      data: {
+        webhookToken: p.webhookToken ?? randomBytes(12).toString('base64url'),
+        webhookSecret: randomBytes(24).toString('base64url'),
+      },
+    });
+    await this.broadcastHostCollections(userId);
+    return this.getPayoutProfile(userId);
+  }
+
+  /** Tắt tự xác nhận — các phòng quay về xác nhận tay. */
+  async disableAutoConfirm(userId: string) {
+    await this.prisma.hostPayoutProfile.updateMany({
+      where: { userId },
+      data: { webhookToken: null, webhookSecret: null, lastWebhookAt: null },
+    });
+    await this.broadcastHostCollections(userId);
+    return this.getPayoutProfile(userId);
+  }
+
+  /**
+   * Webhook SePay của tài khoản chủ nhóm: khớp mã trong nội dung chuyển khoản với khoản thu đang mở
+   * của chủ nhóm đó → "Đã nhận", phòng và Google Sheet cập nhật ngay. Chỉ lưu giao dịch khớp mã;
+   * giao dịch khác của tài khoản cá nhân bị bỏ qua, không lưu.
+   */
+  async handleHostWebhook(
+    webhookToken: string,
+    authHeader: string | undefined,
+    payload: SepayHostWebhookPayload,
+  ): Promise<{ success: boolean; message: string }> {
+    const profile = await this.prisma.hostPayoutProfile.findUnique({ where: { webhookToken } });
+    if (!profile?.webhookSecret) {
+      throw new UnauthorizedException({ code: 'HOST_WEBHOOK_UNKNOWN', message: 'Unknown webhook' });
+    }
+    const given = Buffer.from((authHeader ?? '').replace(/^Apikey\s+/i, '').trim());
+    const expected = Buffer.from(profile.webhookSecret);
+    if (given.length !== expected.length || !timingSafeEqual(given, expected)) {
+      throw new UnauthorizedException({ code: 'HOST_WEBHOOK_UNAUTHORIZED', message: 'Unauthorized' });
+    }
+    await this.prisma.hostPayoutProfile.update({
+      where: { id: profile.id },
+      data: { lastWebhookAt: new Date() },
+    });
+    if (payload.transferType !== 'in') return { success: true, message: 'Skipped outgoing transfer' };
+
+    const content = normalizeForMatch(`${payload.content ?? ''} ${payload.code ?? ''}`);
+    const accountNumber = normalizeForMatch(payload.accountNumber ?? '');
+    const collections = await this.prisma.groupCollection.findMany({
+      where: {
+        hostUserId: profile.userId,
+        createdAt: { gte: new Date(Date.now() - SHEET_MAX_AGE_DAYS * 24 * 60 * 60 * 1000) },
+        entries: { some: { status: { not: GroupCollectionEntryStatus.paid } } },
+      },
+      include: { entries: true, groupOrder: { select: { token: true } } },
+    });
+    for (const c of collections) {
+      if (!supportsSepayWebhook(c.bankCode)) continue;
+      // SePay gửi giao dịch của mọi tài khoản đã liên kết — chỉ nhận đúng tài khoản của phòng.
+      if (accountNumber && normalizeForMatch(c.accountNumber) !== accountNumber) continue;
+      const entry = c.entries.find(
+        (e) => e.status !== GroupCollectionEntryStatus.paid && content.includes(normalizeForMatch(e.code)),
+      );
+      if (!entry) continue;
+
+      try {
+        await this.prisma.$transaction(async (tx) => {
+          await tx.groupCollectionTransaction.create({
+            data: {
+              collectionId: c.id,
+              entryId: entry.id,
+              hostUserId: profile.userId,
+              providerTxId: String(payload.id),
+              amount: new Prisma.Decimal(payload.transferAmount),
+              content: (payload.content ?? '').slice(0, 500),
+              transactionDate: parseSepayDate(payload.transactionDate),
+            },
+          });
+          const fresh = await tx.groupCollectionEntry.findUniqueOrThrow({ where: { id: entry.id } });
+          const paidAmount = Number(fresh.paidAmount) + Number(payload.transferAmount);
+          const enough = paidAmount >= Number(fresh.amount) - UNDERPAID_TOLERANCE;
+          await tx.groupCollectionEntry.update({
+            where: { id: entry.id },
+            data: {
+              paidAmount: new Prisma.Decimal(paidAmount),
+              ...(enough
+                ? {
+                    status: GroupCollectionEntryStatus.paid,
+                    paidAt: new Date(),
+                    claimedAt: fresh.claimedAt ?? new Date(),
+                    confirmedBy: 'auto',
+                  }
+                : {}),
+            },
+          });
+        });
+      } catch (err) {
+        // SePay gửi lại cùng giao dịch → đã ghi nhận rồi.
+        if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') {
+          return { success: true, message: 'Duplicate transaction' };
+        }
+        throw err;
+      }
+      await this.broadcast(c.groupOrder.token);
+      return { success: true, message: 'Collection entry updated' };
+    }
+    return { success: true, message: 'No matching collection entry' };
+  }
+
+  /** Phòng tự xác nhận khi chủ nhóm đã bật webhook SePay và ngân hàng của phòng được SePay hỗ trợ. */
+  private async autoConfirmOn(c: { hostUserId: string; bankCode: string }): Promise<boolean> {
+    if (!supportsSepayWebhook(c.bankCode)) return false;
+    const p = await this.prisma.hostPayoutProfile.findUnique({
+      where: { userId: c.hostUserId },
+      select: { webhookToken: true, webhookSecret: true },
+    });
+    return !!(p?.webhookToken && p.webhookSecret);
+  }
+
+  /**
+   * Tự xác nhận → bảng chỉ xem (không ai sửa được, trạng thái do webhook cập nhật);
+   * xác nhận tay → ai có link sửa được, nhưng vùng khoá chỉ chừa cột "Tôi đã chuyển".
+   */
+  private async applyLinkRole(fileId: string, role: 'reader' | 'writer') {
+    if (this.linkRole.get(fileId) === role) return;
+    await this.sheets.setLinkRole(fileId, role);
+    this.linkRole.set(fileId, role);
+  }
+
+  /** Bật/tắt tự xác nhận thì các phòng đang mở của chủ nhóm cập nhật ngay (nhãn + hướng dẫn trên bảng). */
+  private async broadcastHostCollections(hostUserId: string) {
+    const open = await this.prisma.groupCollection.findMany({
+      where: { hostUserId, entries: { some: { status: { not: GroupCollectionEntryStatus.paid } } } },
+      select: { groupOrder: { select: { token: true } } },
+    });
+    for (const c of open) await this.broadcast(c.groupOrder.token);
   }
 
   async get(token: string) {
@@ -171,13 +388,13 @@ export class GroupCollectionService {
         include: { entries: { orderBy: { createdAt: 'asc' } } },
       }),
     ]);
-    return this.view(go, collection);
+    return this.view(go, collection, collection ? await this.autoConfirmOn(collection) : false);
   }
 
   async open(
     token: string,
     sessionToken: string,
-    input: { bankCode: string; accountNumber: string },
+    input: { bankCode: string; accountNumber: string; accountName: string },
   ) {
     const { go, participant } = await this.groupOrders.resolveParticipant(token, sessionToken);
     if (!participant.isHost) {
@@ -198,21 +415,19 @@ export class GroupCollectionService {
     const bankCode = input.bankCode.trim();
     const accountNumber = input.accountNumber.replace(/\s+/g, '');
     if (!bankCode) fail('GROUP_COLLECTION_BANK_REQUIRED', 'Vui lòng chọn ngân hàng.');
+    if (!isSepayBankCode(bankCode)) fail('GROUP_COLLECTION_BANK_UNSUPPORTED', 'Ngân hàng này chưa được hỗ trợ.');
     if (!/^[0-9A-Za-z]{4,30}$/.test(accountNumber)) {
       fail('GROUP_COLLECTION_ACCOUNT_INVALID', 'Số tài khoản không hợp lệ.');
     }
 
-    const host = await this.prisma.user.findUnique({
-      where: { id: go.hostUserId },
-      select: { name: true },
-    });
-    const accountName = host?.name ?? '';
+    const accountName = normalizeAccountName(input.accountName ?? '');
+    if (accountName.length < 2) fail('GROUP_COLLECTION_ACCOUNT_NAME_REQUIRED', 'Vui lòng nhập tên chủ tài khoản.');
 
     await this.prisma.$transaction([
       this.prisma.hostPayoutProfile.upsert({
         where: { userId: go.hostUserId },
-        create: { userId: go.hostUserId, bankCode, accountNumber },
-        update: { bankCode, accountNumber },
+        create: { userId: go.hostUserId, bankCode, accountNumber, accountName },
+        update: { bankCode, accountNumber, accountName },
       }),
       this.prisma.groupCollection.upsert({
         where: { groupOrderId: go.id },
@@ -307,12 +522,14 @@ export class GroupCollectionService {
             status: GroupCollectionEntryStatus.paid,
             paidAt: new Date(),
             paidAmount: entry.amount,
+            confirmedBy: 'host',
           }
         : {
             status: GroupCollectionEntryStatus.pending,
             paidAt: null,
             claimedAt: null,
             paidAmount: new Prisma.Decimal(0),
+            confirmedBy: null,
           },
     });
     return this.broadcast(token);
@@ -332,7 +549,7 @@ export class GroupCollectionService {
     }
     const collection = await this.prisma.groupCollection.findUnique({
       where: { groupOrderId: go.id },
-      select: { id: true, sheetId: true, entries: { select: { code: true } } },
+      select: { id: true, sheetId: true },
     });
     if (!collection) return this.broadcast(token);
 
@@ -344,13 +561,12 @@ export class GroupCollectionService {
     // Xoá bảng trước: lỗi thì dừng để chủ nhóm thử lại, không để sót bảng công khai không ai quản lý.
     if (collection.sheetId) await this.sheets.trash(collection.sheetId);
     await this.prisma.groupCollection.delete({ where: { id: collection.id } });
-    for (const e of collection.entries) this.qrOpenSince.delete(e.code);
     this.checkedLegacyTab.delete(collection.sheetId ?? '');
     return this.broadcast(token);
   }
 
-  /** Chủ nhóm tạo lại bảng (nếu lần tự tạo lỗi) hoặc bật/tắt cột mã QR. */
-  async publishSheet(token: string, sessionToken: string, withQr: boolean) {
+  /** Chủ nhóm tạo lại bảng (nếu lần tự tạo lỗi), bật/tắt mã QR hoặc đổi kiểu QR. */
+  async publishSheet(token: string, sessionToken: string, withQr: boolean, qrMode?: SheetQrMode) {
     const { participant } = await this.groupOrders.resolveParticipant(token, sessionToken);
     if (!participant.isHost) {
       throw new ForbiddenException({
@@ -361,20 +577,22 @@ export class GroupCollectionService {
     if (!this.sheets.enabled) {
       fail('GROUP_COLLECTION_SHEETS_DISABLED', 'Quán chưa bật Google Sheets.');
     }
-    await this.ensureSheet(token, withQr);
+    await this.ensureSheet(token, withQr, qrMode);
     return this.broadcast(token);
   }
+
 
   /**
    * Google Sheet gửi cả nhóm: ai có link đều sửa được, nhưng cả trang bị khoá trừ cột
    * "Đã chuyển" — thành viên chuyển khoản xong tự tick, không đụng được số tiền.
    */
-  private async ensureSheet(token: string, withQr: boolean) {
+  private async ensureSheet(token: string, withQr: boolean, qrMode?: SheetQrMode) {
     const go = await this.loadGroup(token);
     const collection = await this.prisma.groupCollection.findUnique({ where: { groupOrderId: go.id } });
     if (!collection) {
       throw new NotFoundException({ code: 'GROUP_COLLECTION_NOT_FOUND', message: 'Chưa mở phòng thu tiền.' });
     }
+    const mode = qrMode ?? (collection.sheetQrMode as SheetQrMode);
     if (!collection.sheetId) {
       const sheet = await this.sheets.create(
         collectionSheetTitle(go.createdAt, go.order?.paymentCode ?? null),
@@ -403,12 +621,12 @@ export class GroupCollectionService {
       ]);
       await this.prisma.groupCollection.update({
         where: { id: collection.id },
-        data: { sheetId: sheet.id, sheetUrl: sheet.url, sheetWithQr: withQr, sheetDeletedAt: null },
+        data: { sheetId: sheet.id, sheetUrl: sheet.url, sheetWithQr: withQr, sheetQrMode: mode, sheetDeletedAt: null },
       });
-    } else if (collection.sheetWithQr !== withQr) {
+    } else if (collection.sheetWithQr !== withQr || collection.sheetQrMode !== mode) {
       await this.prisma.groupCollection.update({
         where: { id: collection.id },
-        data: { sheetWithQr: withQr },
+        data: { sheetWithQr: withQr, sheetQrMode: mode },
       });
     }
     await this.syncSheetNow(token);
@@ -490,30 +708,29 @@ export class GroupCollectionService {
 
 /**
    * Đọc bảng: lấy ô "Đã chuyển" thành viên tick và phát hiện ô khác bị sửa.
-   * Dòng được nhận theo nội dung chuyển khoản (không theo vị trí) vì mỗi người chiếm số dòng
-   * khác nhau (dòng có mã QR cao hơn). Google không áp vùng khoá lên người sửa ẩn danh qua link,
+   * Dòng được nhận theo nội dung chuyển khoản (không theo vị trí), để dòng bị chèn/xoá không làm
+   * nhận nhầm người. Google không áp vùng khoá lên người sửa ẩn danh qua link,
    * nên bảng có thể bị đổi — khi đó trả `tampered` để ghi đè lại từ DB.
+   * `groups`: nhóm dòng của bố cục cũ (khối QR vẽ bằng ô) — cần bỏ khi ghi lại.
    */
   private async pullTicks(c: CollectionWithEntries): Promise<{
     changed: boolean;
     tampered: boolean;
     groups: SheetRowGroup[];
-    open: Map<string, SheetRowGroup>;
   }> {
-    const open = new Map<string, SheetRowGroup>();
-    if (!c.sheetId) return { changed: false, tampered: false, groups: [], open };
+    if (!c.sheetId) return { changed: false, tampered: false, groups: [] };
     const [rows, groups] = await Promise.all([
       this.sheets.getValues(c.sheetId, `${SHEET_TITLE}!A${SHEET_FIRST_DATA_ROW}:${colLetter(SHEET_COL.paidAt)}`, 'FORMULA'),
       this.sheets.rowGroups(c.sheetId, COLLECTION_SHEET_GRID_ID),
     ]);
     const byContent = new Map(c.entries.map((e) => [transferContent(e.code, e.name), e]));
-    const ticked = new Map<string, boolean>();
+    // null: ô không phải ô tick (vd. bảng vừa chuyển từ chế độ tự xác nhận) — không suy ra gì, chỉ ghi lại bảng.
+    const ticked = new Map<string, boolean | null>();
     let tampered = false;
     for (const row of rows) {
       const content = row[SHEET_COL.content];
       const filled = row.some((v) => v !== '' && v !== null && v !== undefined && v !== false);
       if (typeof content !== 'string' || content === '') {
-        // Dòng phụ của khối mã QR chỉ có ô trống — có chữ ở đây là bị chèn thêm.
         if (filled) tampered = true;
         continue;
       }
@@ -522,7 +739,9 @@ export class GroupCollectionService {
         tampered = true;
         continue;
       }
-      ticked.set(e.code, row[SHEET_COL.tick] === true);
+      const cell = row[SHEET_COL.tick];
+      ticked.set(e.code, typeof cell === 'boolean' ? cell : null);
+      if (typeof cell !== 'boolean') tampered = true;
       if (
         row[SHEET_COL.name] !== e.name ||
         Number(row[SHEET_COL.amount]) !== Number(e.amount) ||
@@ -531,20 +750,12 @@ export class GroupCollectionService {
         tampered = true;
       }
     }
-    if (ticked.size !== c.entries.length) tampered = true;
-
-    // Nhóm mã QR nằm ngay dưới dòng tên → dòng trước nhóm cho biết của ai.
-    for (const g of groups) {
-      if (g.collapsed) continue;
-      const content = rows[g.range.startIndex - 1 - (SHEET_FIRST_DATA_ROW - 1)]?.[SHEET_COL.content];
-      const e = typeof content === 'string' ? byContent.get(content) : undefined;
-      if (e) open.set(e.code, g);
-    }
+    if (ticked.size !== c.entries.length || groups.length > 0) tampered = true;
 
     let changed = false;
     for (const e of c.entries) {
       const tick = ticked.get(e.code);
-      if (tick === undefined || e.status === GroupCollectionEntryStatus.paid) continue;
+      if (tick === undefined || tick === null || e.status === GroupCollectionEntryStatus.paid) continue;
       // Chỉ nhận thay đổi do thành viên tick trên bảng: ô vẫn bằng giá trị hệ thống ghi lần trước thì
       // trạng thái trong app (vd. vừa bấm "Tôi đã chuyển khoản") là mới hơn, không được kéo ngược lại.
       // Bảng cũ chưa có sheetTick: chỉ nhận chiều tick (an toàn), không tự bỏ báo đã chuyển.
@@ -564,7 +775,7 @@ export class GroupCollectionService {
         changed = true;
       }
     }
-    return { changed, tampered, groups, open };
+    return { changed, tampered, groups };
   }
 
   /**
@@ -623,13 +834,13 @@ export class GroupCollectionService {
     });
     for (const c of active) {
       try {
-        const { changed, tampered, open } = await this.pullTicks(c);
+        // Bảng tự xác nhận là chỉ xem — không có gì để đọc.
+        if (await this.autoConfirmOn(c)) continue;
+        const { changed, tampered } = await this.pullTicks(c);
         if (changed) await this.broadcast(c.groupOrder.token);
         else if (tampered) {
           this.logger.warn(`Bảng thu tiền bị sửa ngoài cột "Tôi đã chuyển" — ghi đè lại (${c.groupOrder.token}).`);
           this.scheduleSheetSync(c.groupOrder.token);
-        } else {
-          await this.collapseStaleQr(c, open);
         }
       } catch (err) {
         this.logger.warn(`Đọc Google Sheet thất bại (${c.groupOrder.token}): ${String(err)}`);
@@ -637,111 +848,95 @@ export class GroupCollectionService {
     }
   }
 
-  /** Thu gọn mã QR đã mở quá QR_OPEN_MAX_MS — trạng thái mở/gọn của Google Sheets là chung cho mọi người xem. */
-  private async collapseStaleQr(c: CollectionWithEntries, open: Map<string, SheetRowGroup>, now = Date.now()) {
-    for (const e of c.entries) if (!open.has(e.code)) this.qrOpenSince.delete(e.code);
-    const stale: SheetRowGroup[] = [];
-    for (const [code, g] of open) {
-      const since = this.qrOpenSince.get(code);
-      if (since === undefined) this.qrOpenSince.set(code, now);
-      else if (now - since >= QR_OPEN_MAX_MS) {
-        stale.push(g);
-        this.qrOpenSince.delete(code);
-      }
-    }
-    if (stale.length === 0 || !c.sheetId) return;
-    await this.sheets.batchUpdate(
-      c.sheetId,
-      stale.map((g) => ({
-        updateDimensionGroup: {
-          dimensionGroup: {
-            range: { sheetId: COLLECTION_SHEET_GRID_ID, dimension: 'ROWS', ...g.range },
-            depth: 1,
-            collapsed: true,
-          },
-          fields: 'collapsed',
-        },
-      })),
-    );
-  }
-
   /**
-   * Mỗi người 1 dòng thông tin; ai còn chưa chuyển có thêm nhóm dòng vẽ mã QR ngay bên dưới,
-   * mặc định thu gọn — bấm dấu + ở lề trái dòng của mình mới hiện, để màn hình không có nhiều mã cùng lúc
-   * (camera dễ quét nhầm mã người khác).
+   * Mỗi người 1 dòng. Bật QR thì gắn link trang QR trên web (Sheets không hiện được ảnh):
+   * - `per_member`: ô "Mã QR" ở dòng người còn chưa chuyển trỏ tới QR riêng đã điền số tiền.
+   * - `single`: ô tài khoản ở đầu bảng trỏ tới một QR chung, ai cũng tự nhập số tiền.
    */
   private async syncSheetNow(token: string) {
     const go = await this.loadGroup(token);
     let c = await this.loadCollection(go.id);
     if (!c?.sheetId) return;
     const fileId = c.sheetId;
-    // Đọc tick mới nhất trước khi ghi đè, để không xoá mất ô thành viên vừa tick.
-    const pulled = await this.pullTicks(c);
+    // Tự xác nhận: bảng chỉ để xem, trạng thái do webhook ngân hàng cập nhật — không đọc tick.
+    // Xác nhận tay: đọc tick mới nhất trước khi ghi đè, để không xoá mất ô thành viên vừa tick.
+    const auto = await this.autoConfirmOn(c);
+    const pulled = auto
+      ? { changed: false, groups: await this.sheets.rowGroups(fileId, COLLECTION_SHEET_GRID_ID) }
+      : await this.pullTicks(c);
     if (pulled.changed) {
       c = (await this.loadCollection(go.id))!;
-      this.gateway.broadcastCollection(token, this.view(go, c));
+      this.gateway.broadcastCollection(token, this.view(go, c, auto));
     }
     await this.dropLegacyQrTab(fileId);
+    await this.applyLinkRole(fileId, auto ? 'reader' : 'writer');
 
     const items = await this.itemsByParticipant(c.entries.map((e) => e.participantId));
     const total = c.entries.reduce((s, e) => s + Number(e.amount), 0);
     const paid = c.entries.filter((e) => e.status === GroupCollectionEntryStatus.paid);
     const collected = paid.reduce((s, e) => s + Number(e.paidAmount), 0);
     const fmt = (d: Date | null) => (d ? VN_DATETIME.format(d) : '');
-
-    const blocks: Array<{ e: (typeof c.entries)[number]; row: number; matrix: boolean[][] | null }> = [];
-    let cursor = SHEET_FIRST_DATA_ROW - 1;
-    for (const e of c.entries) {
-      const owes = c.sheetWithQr && e.status === GroupCollectionEntryStatus.pending;
-      const matrix = owes
-        ? await this.qrMatrix(
-            qrOnlyPngUrl(c.bankCode, c.accountNumber, Number(e.amount), transferContent(e.code, e.name)),
-          )
-        : null;
-      const usable = matrix && matrix.length + QR_QUIET * 2 <= QR_COLS ? matrix : null;
-      blocks.push({ e, row: cursor, matrix: usable });
-      cursor += 1 + (usable ? usable.length + QR_QUIET * 2 : 0);
-    }
-    const rowCount = Math.max(200, cursor + 20);
+    const perMember = c.sheetWithQr && c.sheetQrMode !== 'single';
+    const single = c.sheetWithQr && c.sheetQrMode === 'single';
+    const rowCount = Math.max(200, SHEET_FIRST_DATA_ROW + c.entries.length + 20);
 
     const header: SheetCell[] = [];
     header[SHEET_COL.index] = 'STT';
     header[SHEET_COL.name] = 'Thành viên';
     header[SHEET_COL.items] = 'Món';
     header[SHEET_COL.amount] = 'Số tiền';
-    header[SHEET_COL.qr] = c.sheetWithQr ? 'Mã QR' : '';
+    header[SHEET_COL.qr] = 'Mã QR';
     header[SHEET_COL.content] = 'Nội dung chuyển khoản';
-    header[SHEET_COL.tick] = 'Tôi đã chuyển';
-    header[SHEET_COL.status] = 'Chủ nhóm đã nhận';
-    header[SHEET_COL.paidAt] = 'Chủ nhóm nhận lúc';
+    header[SHEET_COL.tick] = auto ? 'Trạng thái' : 'Tôi đã chuyển';
+    header[SHEET_COL.status] = auto ? 'Đã nhận' : 'Chủ nhóm đã nhận';
+    header[SHEET_COL.paidAt] = auto ? 'Hệ thống tự động xác nhận lúc' : 'Chủ nhóm nhận lúc';
 
+    const account = `${c.bankCode} · ${c.accountNumber} · ${c.accountName}`;
+    const howToPay = perMember
+      ? 'Bấm "📱 Mở mã QR" ở dòng của bạn (điện thoại: lưu ảnh QR rồi quét trong app ngân hàng; máy tính: bấm link để mở mã).'
+      : single
+        ? 'Bấm dòng "Chuyển khoản vào" để mở mã QR, quét rồi tự nhập đúng số tiền và nội dung chuyển khoản ở dòng của bạn.'
+        : 'Chuyển khoản đúng số tiền và nội dung ở dòng của bạn.';
+    const howToConfirm = auto
+      ? 'Giữ nguyên nội dung chuyển khoản: tiền vào tài khoản là hệ thống tự xác nhận sau vài giây. Bảng chỉ để xem, không cần tick hay báo lại.'
+      : 'Chuyển xong tick ô "Tôi đã chuyển" ở dòng của bạn; chủ nhóm kiểm tra tài khoản rồi xác nhận "Chủ nhóm đã nhận".';
+    const autoStatus = (e: (typeof c.entries)[number]) => {
+      if (e.status === GroupCollectionEntryStatus.paid) return '✅ Đã nhận';
+      const got = Number(e.paidAmount);
+      if (got > 0) return `⚠️ Còn thiếu ${VN_MONEY.format(Number(e.amount) - got)}đ`;
+      return e.status === GroupCollectionEntryStatus.claimed ? '⏳ Đã báo chuyển, chờ ngân hàng' : '⏳ Chờ chuyển khoản';
+    };
     const rows: SheetCell[][] = [
-      [`Thu tiền đơn nhóm ${go.order?.paymentCode ?? ''}`.trim()],
-      // Nhãn ở cột B: cột A là STT nên rất hẹp.
-      [null, 'Chuyển khoản vào', `${c.bankCode} · ${c.accountNumber} · ${c.accountName}`],
-      [null, 'Đã nhận', collected, `${paid.length}/${c.entries.length} người`],
-      [null, 'Còn lại', total - collected],
       [
+        `Thu tiền đơn nhóm ${go.order?.paymentCode ?? ''}`.trim(),
         null,
-        'Cách trả',
-        c.sheetWithQr
-          ? 'Bấm dấu + ở lề trái (cạnh số thứ tự dòng) của dòng tên bạn để mở mã QR, quét bằng app ngân hàng. Chuyển xong tick "Tôi đã chuyển". Chủ nhóm nhận được tiền sẽ tự hiện "Chủ nhóm đã nhận".'
-          : 'Chuyển khoản theo nội dung ở dòng của bạn, xong thì tick "Tôi đã chuyển". Chủ nhóm nhận được tiền sẽ tự hiện "Chủ nhóm đã nhận".',
+        auto ? '⚡ Tự động xác nhận khi tiền vào tài khoản — bảng chỉ để xem' : null,
       ],
+      // Nhãn ở cột B: cột A là STT nên rất hẹp.
+      [null, 'Chuyển khoản vào', single ? `${account}   📱 Bấm để mở mã QR` : account],
+      [null, 'Đã nhận', collected, `${paid.length}/${c.entries.length} người · cập nhật ${fmt(new Date())}`],
+      [null, 'Còn lại', total - collected],
+      [null, 'Cách trả', `${howToPay} ${howToConfirm}`],
       header,
     ];
-    blocks.forEach(({ e, matrix }, i) => {
+    c.entries.forEach((e, i) => {
       const row: SheetCell[] = [];
       row[SHEET_COL.index] = i + 1;
       row[SHEET_COL.name] = e.name;
       row[SHEET_COL.items] = items.get(e.participantId) ?? '';
       row[SHEET_COL.amount] = Number(e.amount);
-      row[SHEET_COL.qr] = matrix ? '◀ Bấm dấu + bên trái để mở QR' : '';
+      row[SHEET_COL.qr] = perMember && e.status !== GroupCollectionEntryStatus.paid ? '📱 Mở mã QR' : '';
       row[SHEET_COL.content] = transferContent(e.code, e.name);
-      row[SHEET_COL.tick] = e.status !== GroupCollectionEntryStatus.pending;
-      row[SHEET_COL.status] = e.status === GroupCollectionEntryStatus.paid;
-      row[SHEET_COL.paidAt] = fmt(e.paidAt);
-      rows.push(row, ...Array.from({ length: matrix ? matrix.length + QR_QUIET * 2 : 0 }, () => []));
+      if (auto) {
+        row[SHEET_COL.tick] = autoStatus(e);
+        row[SHEET_COL.status] = Number(e.paidAmount);
+        row[SHEET_COL.paidAt] = e.paidAt && e.confirmedBy === 'host' ? `${fmt(e.paidAt)} · chủ nhóm xác nhận` : fmt(e.paidAt);
+      } else {
+        row[SHEET_COL.tick] = e.status !== GroupCollectionEntryStatus.pending;
+        row[SHEET_COL.status] = e.status === GroupCollectionEntryStatus.paid;
+        row[SHEET_COL.paidAt] = e.paidAt && e.confirmedBy === 'auto' ? `${fmt(e.paidAt)} · tự động` : fmt(e.paidAt);
+      }
+      rows.push(row);
     });
     await this.sheets.replaceValues(fileId, SHEET_TITLE, rows);
 
@@ -749,23 +944,23 @@ export class GroupCollectionService {
     const first = SHEET_FIRST_DATA_ROW - 1;
     const lastCol = SHEET_COL.paidAt + 1;
     const white = { red: 1, green: 1, blue: 1 };
-    const black = { red: 0, green: 0, blue: 0 };
+    const forest = { red: 0.1, green: 0.235, blue: 0.204 };
     const bg: Record<GroupCollectionEntryStatus, { red: number; green: number; blue: number }> = {
       pending: { red: 1, green: 0.97, blue: 0.9 },
       claimed: { red: 0.9, green: 0.95, blue: 1 },
       paid: { red: 0.91, green: 0.97, blue: 0.92 },
     };
     const col = (index: number) => ({ startColumnIndex: index, endColumnIndex: index + 1 });
-    const qrCols = { startColumnIndex: SHEET_COL.qr, endColumnIndex: SHEET_COL.qr + QR_COLS };
     const widths: Array<[number, number]> = [
       [SHEET_COL.index, 44],
       [SHEET_COL.name, 150],
       [SHEET_COL.items, 280],
       [SHEET_COL.amount, 100],
+      [SHEET_COL.qr, 120],
       [SHEET_COL.content, 190],
-      [SHEET_COL.tick, 110],
-      [SHEET_COL.status, 140],
-      [SHEET_COL.paidAt, 160],
+      [SHEET_COL.tick, auto ? 210 : 110],
+      [SHEET_COL.status, auto ? 110 : 140],
+      [SHEET_COL.paidAt, auto ? 230 : 160],
     ];
     const line = { style: 'SOLID', color: { red: 0.85, green: 0.85, blue: 0.85 } };
     const rowsRange = (startRowIndex: number, endRowIndex: number) => ({
@@ -775,9 +970,12 @@ export class GroupCollectionService {
       startColumnIndex: 0,
       endColumnIndex: lastCol,
     });
+    const linkFormat = (uri: string) => ({
+      userEnteredFormat: { textFormat: { bold: true, underline: true, foregroundColor: forest, link: { uri } } },
+    });
 
     const requests: unknown[] = [
-      // Bố cục dòng đổi theo ai còn nợ → bỏ nhóm cũ rồi dựng lại.
+      // Bảng từ bố cục cũ còn nhóm dòng của khối QR vẽ bằng ô.
       ...pulled.groups.map((g) => ({
         deleteDimensionGroup: {
           range: { sheetId, dimension: 'ROWS', startIndex: g.range.startIndex, endIndex: g.range.endIndex },
@@ -787,16 +985,9 @@ export class GroupCollectionService {
         updateSheetProperties: {
           properties: {
             sheetId,
-            // Nút + nằm ở lề trái dòng tên ngay trên mã QR. Ẩn lưới: đường lưới chạy xuyên mã làm app ngân hàng khó quét.
-            gridProperties: {
-              frozenRowCount: first,
-              rowCount,
-              columnCount: lastCol,
-              hideGridlines: true,
-              rowGroupControlAfter: false,
-            },
+            gridProperties: { frozenRowCount: first, rowCount, columnCount: lastCol, hideGridlines: false },
           },
-          fields: 'gridProperties(frozenRowCount,rowCount,columnCount,hideGridlines,rowGroupControlAfter)',
+          fields: 'gridProperties(frozenRowCount,rowCount,columnCount,hideGridlines)',
         },
       },
       { unmergeCells: { range: { sheetId, startRowIndex: first - 1, endRowIndex: rowCount } } },
@@ -810,7 +1001,7 @@ export class GroupCollectionService {
       {
         updateDimensionProperties: {
           range: { sheetId, dimension: 'ROWS', startIndex: first, endIndex: rowCount },
-          properties: { pixelSize: 24, hiddenByUser: false },
+          properties: { pixelSize: 28, hiddenByUser: false },
           fields: 'pixelSize,hiddenByUser',
         },
       },
@@ -822,12 +1013,20 @@ export class GroupCollectionService {
         },
       },
       {
+        // Ô tài khoản là link QR chung khi chọn kiểu `single`; kiểu khác thì bỏ link cũ.
+        repeatCell: {
+          range: { sheetId, startRowIndex: 1, endRowIndex: 2, ...col(2) },
+          cell: single ? linkFormat(collectQrPageUrl(go.token)) : { userEnteredFormat: { textFormat: {} } },
+          fields: 'userEnteredFormat.textFormat',
+        },
+      },
+      {
         repeatCell: {
           range: { sheetId, startRowIndex: first - 1, endRowIndex: first },
           cell: {
             userEnteredFormat: {
               textFormat: { bold: true, foregroundColor: white },
-              backgroundColor: { red: 0.1, green: 0.235, blue: 0.204 },
+              backgroundColor: forest,
               wrapStrategy: 'WRAP',
               verticalAlignment: 'MIDDLE',
             },
@@ -835,7 +1034,6 @@ export class GroupCollectionService {
           fields: 'userEnteredFormat(textFormat,backgroundColor,wrapStrategy,verticalAlignment)',
         },
       },
-      { mergeCells: { range: { sheetId, startRowIndex: first - 1, endRowIndex: first, ...qrCols }, mergeType: 'MERGE_ALL' } },
       {
         repeatCell: {
           range: { sheetId, startRowIndex: 2, endRowIndex: 4, ...col(2) },
@@ -846,113 +1044,91 @@ export class GroupCollectionService {
       ...widths.map(([i, px]) => ({
         updateDimensionProperties: {
           range: { sheetId, dimension: 'COLUMNS', startIndex: i, endIndex: i + 1 },
-          properties: { pixelSize: px },
-          fields: 'pixelSize',
-        },
-      })),
-      {
-        updateDimensionProperties: {
-          range: { sheetId, dimension: 'COLUMNS', startIndex: SHEET_COL.qr, endIndex: SHEET_COL.qr + QR_COLS },
-          properties: { pixelSize: QR_MODULE_PX, hiddenByUser: !c.sheetWithQr },
+          properties: { pixelSize: px, hiddenByUser: i === SHEET_COL.qr && !perMember },
           fields: 'pixelSize,hiddenByUser',
         },
-      },
+      })),
       { updateBorders: { range: rowsRange(first - 1, first), top: line, bottom: line, left: line, right: line } },
     ];
 
-    for (const { e, row, matrix } of blocks) {
+    if (c.entries.length > 0) {
+      const end = first + c.entries.length;
       requests.push(
         {
-          repeatCell: {
-            range: rowsRange(row, row + 1),
-            cell: { userEnteredFormat: { backgroundColor: bg[e.status], verticalAlignment: 'MIDDLE', wrapStrategy: 'CLIP' } },
+          updateCells: {
+            start: { sheetId, rowIndex: first, columnIndex: 0 },
+            rows: c.entries.map((e) => ({
+              values: Array.from({ length: lastCol }, () => ({
+                userEnteredFormat: { backgroundColor: bg[e.status], verticalAlignment: 'MIDDLE', wrapStrategy: 'CLIP' },
+              })),
+            })),
             fields: 'userEnteredFormat(backgroundColor,verticalAlignment,wrapStrategy)',
           },
         },
         {
           updateBorders: {
-            range: rowsRange(row, row + 1),
+            range: rowsRange(first, end),
             top: line,
             bottom: line,
             left: line,
             right: line,
             innerVertical: line,
+            innerHorizontal: line,
           },
         },
         {
           repeatCell: {
-            range: { sheetId, startRowIndex: row, endRowIndex: row + 1, ...col(SHEET_COL.amount) },
+            range: { sheetId, startRowIndex: first, endRowIndex: end, ...col(SHEET_COL.amount) },
             cell: { userEnteredFormat: { numberFormat: { type: 'NUMBER', pattern: '#,##0"đ"' } } },
             fields: 'userEnteredFormat.numberFormat',
           },
         },
-        // Hai cột trạng thái đều là ô tick: "Tôi đã chuyển" thành viên tick, "Chủ nhóm đã nhận" hệ thống điền (khoá).
-        ...[SHEET_COL.tick, SHEET_COL.status].flatMap((ci) => [
+      );
+      if (auto) {
+        requests.push({
+          repeatCell: {
+            range: { sheetId, startRowIndex: first, endRowIndex: end, ...col(SHEET_COL.status) },
+            cell: { userEnteredFormat: { numberFormat: { type: 'NUMBER', pattern: '#,##0"đ"' } } },
+            fields: 'userEnteredFormat.numberFormat',
+          },
+        });
+      }
+      requests.push(
+        // Xác nhận tay: hai cột trạng thái là ô tick — "Tôi đã chuyển" thành viên tick, "Chủ nhóm đã nhận" hệ thống điền (khoá).
+        ...(auto ? [] : [SHEET_COL.tick, SHEET_COL.status]).flatMap((ci) => [
           {
             setDataValidation: {
-              range: { sheetId, startRowIndex: row, endRowIndex: row + 1, ...col(ci) },
+              range: { sheetId, startRowIndex: first, endRowIndex: end, ...col(ci) },
               rule: { condition: { type: 'BOOLEAN' }, strict: true },
             },
           },
           {
             repeatCell: {
-              range: { sheetId, startRowIndex: row, endRowIndex: row + 1, ...col(ci) },
+              range: { sheetId, startRowIndex: first, endRowIndex: end, ...col(ci) },
               cell: { userEnteredFormat: { horizontalAlignment: 'CENTER' } },
               fields: 'userEnteredFormat.horizontalAlignment',
             },
           },
         ]),
-        { mergeCells: { range: { sheetId, startRowIndex: row, endRowIndex: row + 1, ...qrCols }, mergeType: 'MERGE_ALL' } },
       );
-      if (!matrix) continue;
-
-      const size = matrix.length + QR_QUIET * 2;
-      const start = row + 1;
-      const end = start + size;
-      const groupRange = { sheetId, dimension: 'ROWS', startIndex: start, endIndex: end };
-      const dark = (r: number, cc: number) => {
-        const mr = r - QR_QUIET;
-        const mc = cc - QR_QUIET;
-        return mr >= 0 && mc >= 0 && mr < matrix.length && mc < matrix.length && matrix[mr][mc];
-      };
-      requests.push(
-        {
-          repeatCell: {
-            range: { sheetId, startRowIndex: row, endRowIndex: row + 1, ...qrCols },
-            cell: { userEnteredFormat: { textFormat: { bold: true, foregroundColor: { red: 0.1, green: 0.235, blue: 0.204 } } } },
-            fields: 'userEnteredFormat.textFormat',
-          },
-        },
-        {
-          updateDimensionProperties: {
-            range: groupRange,
-            properties: { pixelSize: QR_MODULE_PX },
-            fields: 'pixelSize',
-          },
-        },
-        {
+      if (perMember) {
+        requests.push({
           updateCells: {
-            start: { sheetId, rowIndex: start, columnIndex: SHEET_COL.qr },
-            rows: Array.from({ length: size }, (_, r) => ({
-              values: Array.from({ length: QR_COLS }, (_, cc) => ({
-                userEnteredFormat: { backgroundColor: dark(r, cc) ? black : white },
-              })),
+            start: { sheetId, rowIndex: first, columnIndex: SHEET_COL.qr },
+            rows: c.entries.map((e) => ({
+              values: [
+                e.status !== GroupCollectionEntryStatus.paid
+                  ? { userEnteredFormat: { ...linkFormat(collectQrPageUrl(go.token, e.code)).userEnteredFormat, horizontalAlignment: 'CENTER' } }
+                  : {},
+              ],
             })),
-            fields: 'userEnteredFormat.backgroundColor',
+            fields: 'userEnteredFormat(textFormat,horizontalAlignment)',
           },
-        },
-        { updateBorders: { range: rowsRange(start, end), bottom: line, left: line, right: line } },
-        { addDimensionGroup: { range: groupRange } },
-        {
-          // Giữ mở nếu người đó đang mở dở; còn lại thu gọn.
-          updateDimensionGroup: {
-            dimensionGroup: { range: groupRange, depth: 1, collapsed: !pulled.open.has(e.code) },
-            fields: 'collapsed',
-          },
-        },
-      );
+        });
+      }
     }
     await this.sheets.batchUpdate(fileId, requests);
+    if (auto) return;
 
     // Nhớ giá trị ô tick vừa ghi — lần đọc sau chỉ coi là thành viên tick khi ô khác giá trị này.
     for (const value of [true, false]) {
@@ -962,22 +1138,6 @@ export class GroupCollectionService {
       if (ids.length > 0) {
         await this.prisma.groupCollectionEntry.updateMany({ where: { id: { in: ids } }, data: { sheetTick: value } });
       }
-    }
-  }
-
-  private async qrMatrix(url: string): Promise<boolean[][] | null> {
-    const cached = this.qrCache.get(url);
-    if (cached) return cached;
-    try {
-      const res = await fetch(url);
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const matrix = qrMatrixFromPng(Buffer.from(await res.arrayBuffer()));
-      if (this.qrCache.size > 500) this.qrCache.clear();
-      this.qrCache.set(url, matrix);
-      return matrix;
-    } catch (err) {
-      this.logger.warn(`Không tạo được mã QR cho bảng: ${String(err)}`);
-      return null;
     }
   }
 
@@ -1090,6 +1250,7 @@ export class GroupCollectionService {
   private view(
     go: Awaited<ReturnType<GroupCollectionService['loadGroup']>>,
     c: CollectionWithEntries | null,
+    autoConfirm: boolean,
   ) {
     const canOpen =
       go.paymentMode === 'host_pays' &&
@@ -1108,6 +1269,7 @@ export class GroupCollectionService {
       status: e.status,
       claimedAt: e.claimedAt?.toISOString() ?? null,
       paidAt: e.paidAt?.toISOString() ?? null,
+      confirmedBy: e.confirmedBy as 'host' | 'auto' | null,
     }));
     const paid = entries.filter((e) => e.status === 'paid');
     return {
@@ -1118,6 +1280,8 @@ export class GroupCollectionService {
         bankCode: c.bankCode,
         accountNumber: c.accountNumber,
         accountName: c.accountName,
+        /** Chủ nhóm đã nối webhook SePay — tiền vào tự chuyển "Đã nhận". */
+        autoConfirm,
         orderPaymentCode: go.order?.paymentCode ?? null,
         totalAmount: entries.reduce((s, e) => s + e.amount, 0),
         collectedAmount: paid.reduce((s, e) => s + e.amount, 0),
@@ -1125,6 +1289,7 @@ export class GroupCollectionService {
         entries,
         sheetUrl: c.sheetUrl,
         sheetWithQr: c.sheetWithQr,
+        sheetQrMode: c.sheetQrMode as SheetQrMode,
         sheetDeletedAt: c.sheetDeletedAt?.toISOString() ?? null,
         updatedAt: c.updatedAt.toISOString(),
       },

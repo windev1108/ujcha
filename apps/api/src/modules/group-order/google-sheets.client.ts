@@ -169,6 +169,22 @@ export class GoogleSheetsClient {
     }
   }
 
+  /** Đổi quyền "ai có link" của file (sửa ↔ chỉ xem). Không đổi gì nếu đã đúng quyền. */
+  async setLinkRole(fileId: string, role: 'reader' | 'writer'): Promise<void> {
+    const res = await this.request<{ permissions: Array<{ id: string; type: string; role: string }> }>({
+      url: `${DRIVE}/${fileId}/permissions`,
+      method: 'GET',
+      params: { fields: 'permissions(id,type,role)' },
+    });
+    const anyone = res.permissions.find((p) => p.type === 'anyone');
+    if (anyone?.role === role) return;
+    if (anyone) {
+      await this.request({ url: `${DRIVE}/${fileId}/permissions/${anyone.id}`, method: 'PATCH', data: { role } });
+    } else {
+      await this.request({ url: `${DRIVE}/${fileId}/permissions`, method: 'POST', data: { role, type: 'anyone' } });
+    }
+  }
+
   async batchUpdate(spreadsheetId: string, requests: unknown[]): Promise<void> {
     if (requests.length === 0) return;
     await this.request({

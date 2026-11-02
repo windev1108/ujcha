@@ -47,6 +47,6 @@ import { UploadModule } from '../upload/upload.module';
     ChatService,
     ChatGateway,
   ],
-  exports: [GroupOrderService, GroupOrderGateway, MailService],
+  exports: [GroupOrderService, GroupOrderGateway, MailService, GroupCollectionService],
 })
 export class GroupOrderModule {}

@@ -272,6 +272,10 @@ export class OpenCollectionDto extends SessionActionDto {
   @IsString()
   @MaxLength(40)
   accountNumber: string;
+
+  @IsString()
+  @MaxLength(60)
+  accountName: string;
 }
 
 export class ConfirmCollectionEntryDto extends SessionActionDto {
@@ -282,4 +286,9 @@ export class ConfirmCollectionEntryDto extends SessionActionDto {
 export class PublishCollectionSheetDto extends SessionActionDto {
   @IsBoolean()
   withQr: boolean;
+
+  /** Bỏ trống thì giữ kiểu đang dùng (mặc định QR riêng từng người). */
+  @IsOptional()
+  @IsIn(['per_member', 'single'])
+  qrMode?: 'per_member' | 'single';
 }

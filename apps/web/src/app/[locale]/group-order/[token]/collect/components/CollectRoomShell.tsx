@@ -22,13 +22,18 @@ import {
   Trash2,
   Undo2,
   Wallet,
+  Zap,
 } from "lucide-react";
 import { Link } from "@/i18n/navigation";
 import { ROUTES } from "@/lib/routes";
 import { env } from "@/config/env";
 import { useAuthStore } from "@/store/auth-store";
 import { extractErrorMessage } from "@/lib/utils";
-import { VN_BANKS, bankLabel, buildTransferQrUrl } from "@/lib/banks";
+import { bankLabel, normalizeAccountName, supportsSepayWebhook } from "@/lib/banks";
+import { AutoConfirmCard } from "./AutoConfirmCard";
+import { BankPicker } from "./BankPicker";
+import { BankQr } from "./BankQr";
+import { useCopy } from "./useCopy";
 import {
   claimGroupCollectionEntry,
   confirmGroupCollectionEntry,
@@ -40,6 +45,7 @@ import {
   openGroupCollection,
   publishGroupCollectionSheet,
   type GroupCollection,
+  type GroupCollectionQrMode,
   type GroupCollectionEntry,
   type GroupCollectionView,
   type GroupOrderState,
@@ -57,20 +63,6 @@ const STATUS_STYLE: Record<GroupCollectionEntry["status"], string> = {
   claimed: "bg-blue-50 text-blue-700 ring-blue-200",
   paid: "bg-green-50 text-green-700 ring-green-200",
 };
-
-function useCopy() {
-  const [copied, setCopied] = useState<string | null>(null);
-  const copy = useCallback(async (key: string, value: string) => {
-    try {
-      await navigator.clipboard.writeText(value);
-      setCopied(key);
-      setTimeout(() => setCopied((k) => (k === key ? null : k)), 1800);
-    } catch {
-      // clipboard bị chặn — người dùng vẫn đọc được giá trị trên màn hình
-    }
-  }, []);
-  return { copied, copy };
-}
 
 export function CollectRoomShell({ token }: { token: string }) {
   const t = useTranslations();
@@ -213,7 +205,11 @@ export function CollectRoomShell({ token }: { token: string }) {
       <div className="flex flex-col gap-4">
         {showSetup && (
           <SetupCard
-            initial={collection ? { bankCode: collection.bankCode, accountNumber: collection.accountNumber } : null}
+            initial={
+              collection
+                ? { bankCode: collection.bankCode, accountNumber: collection.accountNumber, accountName: collection.accountName }
+                : null
+            }
             canLoadSaved={!!accessToken}
             onCancel={collection ? () => setEditingBank(false) : undefined}
             onSubmit={async (payload) => {
@@ -251,12 +247,14 @@ export function CollectRoomShell({ token }: { token: string }) {
                 collection={collection}
                 isHost={isHost}
                 busy={busyId === "sheet"}
-                onPublish={(withQr) => {
+                onPublish={(withQr, qrMode) => {
                   if (!sessionToken) return;
-                  void run("sheet", () => publishGroupCollectionSheet(token, sessionToken, withQr));
+                  void run("sheet", () => publishGroupCollectionSheet(token, sessionToken, withQr, qrMode));
                 }}
               />
             )}
+
+            {isHost && accessToken && <AutoConfirmCard collection={collection} />}
 
             <AnimatePresence mode="wait">
               {focusEntry && (
@@ -362,15 +360,16 @@ function SetupCard({
   onSubmit,
   onCancel,
 }: {
-  initial: { bankCode: string; accountNumber: string } | null;
+  initial: { bankCode: string; accountNumber: string; accountName: string } | null;
   canLoadSaved: boolean;
   busy: boolean;
-  onSubmit: (payload: { bankCode: string; accountNumber: string }) => Promise<void>;
+  onSubmit: (payload: { bankCode: string; accountNumber: string; accountName: string }) => Promise<void>;
   onCancel?: () => void;
 }) {
   const t = useTranslations();
   const [bankCode, setBankCode] = useState(initial?.bankCode ?? "");
   const [accountNumber, setAccountNumber] = useState(initial?.accountNumber ?? "");
+  const [accountName, setAccountName] = useState(initial?.accountName ?? "");
 
   useEffect(() => {
     if (initial || !canLoadSaved) return;
@@ -379,12 +378,14 @@ function SetupCard({
         if (!p) return;
         setBankCode((cur) => cur || p.bankCode);
         setAccountNumber((cur) => cur || p.accountNumber);
+        setAccountName((cur) => cur || p.accountName);
       })
       .catch(() => undefined);
   }, [initial, canLoadSaved]);
 
   const cleanAccount = accountNumber.replace(/\s+/g, "");
-  const valid = !!bankCode && /^[0-9A-Za-z]{4,30}$/.test(cleanAccount);
+  const cleanName = normalizeAccountName(accountName);
+  const valid = !!bankCode && /^[0-9A-Za-z]{4,30}$/.test(cleanAccount) && cleanName.length >= 2;
 
   return (
     <motion.form
@@ -392,7 +393,7 @@ function SetupCard({
       animate={{ opacity: 1, y: 0 }}
       onSubmit={(e) => {
         e.preventDefault();
-        if (valid && !busy) void onSubmit({ bankCode, accountNumber: cleanAccount });
+        if (valid && !busy) void onSubmit({ bankCode, accountNumber: cleanAccount, accountName: cleanName });
       }}
       className="rounded-3xl border border-black/6 bg-white p-5 shadow-[0_4px_20px_-8px_rgba(0,0,0,0.1)] sm:p-6"
     >
@@ -406,19 +407,13 @@ function SetupCard({
         </div>
       </div>
 
-      <label className="mt-5 block">
+      <div className="mt-5">
         <span className="text-xs font-medium text-foreground/70">{t("collect_setup_bank")}</span>
-        <select
-          value={bankCode}
-          onChange={(e) => setBankCode(e.target.value)}
-          className="mt-1.5 h-12 w-full rounded-2xl border border-black/10 bg-white px-4 text-[15px] text-foreground outline-none focus:border-[#1a3c34]"
-        >
-          <option value="">{t("collect_setup_bank_placeholder")}</option>
-          {VN_BANKS.map((b) => (
-            <option key={b.value} value={b.value}>{b.label}</option>
-          ))}
-        </select>
-      </label>
+        <BankPicker value={bankCode} onChange={setBankCode} />
+        {bankCode && !supportsSepayWebhook(bankCode) && (
+          <span className="mt-1 block text-xs text-foreground/50">{t("collect_setup_bank_manual_only")}</span>
+        )}
+      </div>
 
       <label className="mt-4 block">
         <span className="text-xs font-medium text-foreground/70">{t("collect_setup_account")}</span>
@@ -432,8 +427,26 @@ function SetupCard({
           data-lpignore="true"
           data-form-type="other"
           placeholder={t("collect_setup_account_placeholder")}
-          className="mt-1.5 h-12 w-full rounded-2xl border border-black/10 bg-white px-4 text-[15px] tabular-nums tracking-wide text-foreground outline-none focus:border-[#1a3c34]"
+          className="mt-1.5 h-12 w-full rounded-2xl border border-black/10 bg-white px-4 text-[15px] tabular-nums tracking-wide text-foreground outline-none transition-colors hover:border-black/16 focus:border-[#1a3c34] focus:ring-2 focus:ring-[#99d6b3]/50"
         />
+      </label>
+
+      <label className="mt-4 block">
+        <span className="text-xs font-medium text-foreground/70">{t("collect_setup_account_name")}</span>
+        <input
+          value={accountName}
+          onChange={(e) => setAccountName(e.target.value)}
+          onBlur={() => setAccountName((v) => normalizeAccountName(v))}
+          name="payout-account-name"
+          autoComplete="off"
+          autoCapitalize="characters"
+          data-1p-ignore
+          data-lpignore="true"
+          data-form-type="other"
+          placeholder={t("collect_setup_account_name_placeholder")}
+          className="mt-1.5 h-12 w-full rounded-2xl border border-black/10 bg-white px-4 text-[15px] uppercase tracking-wide text-foreground outline-none transition-colors placeholder:normal-case placeholder:tracking-normal hover:border-black/16 focus:border-[#1a3c34] focus:ring-2 focus:ring-[#99d6b3]/50"
+        />
+        <span className="mt-1 block text-xs text-foreground/50">{t("collect_setup_account_name_hint")}</span>
       </label>
 
       <ul className="mt-4 space-y-1.5 text-xs text-foreground/60">
@@ -592,14 +605,20 @@ function SheetCard({
   collection: GroupCollection;
   isHost: boolean;
   busy: boolean;
-  onPublish: (withQr: boolean) => void;
+  onPublish: (withQr: boolean, qrMode: GroupCollectionQrMode) => void;
 }) {
   const t = useTranslations();
   const { copied, copy } = useCopy();
   const [draftQr, setDraftQr] = useState(true);
+  const [draftMode, setDraftMode] = useState<GroupCollectionQrMode>("per_member");
   const url = collection.sheetUrl;
   // Đã có bảng thì công tắc phản ánh đúng bảng trên server; chưa có thì là lựa chọn nháp.
   const withQr = url ? collection.sheetWithQr : draftQr;
+  const qrMode = url ? collection.sheetQrMode : draftMode;
+  const modes: Array<{ value: GroupCollectionQrMode; title: string; desc: string }> = [
+    { value: "per_member", title: t("collect_sheet_mode_member"), desc: t("collect_sheet_mode_member_desc") },
+    { value: "single", title: t("collect_sheet_mode_single"), desc: t("collect_sheet_mode_single_desc") },
+  ];
 
   if (!isHost) {
     return url ? (
@@ -652,12 +671,59 @@ function SheetCard({
           aria-checked={withQr}
           aria-label={t("collect_sheet_qr_title")}
           disabled={busy}
-          onClick={() => (url ? onPublish(!withQr) : setDraftQr(!withQr))}
+          onClick={() => (url ? onPublish(!withQr, qrMode) : setDraftQr(!withQr))}
           className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full transition-colors disabled:opacity-60 ${withQr ? "bg-[#1a3c34]" : "bg-black/15"}`}
         >
           <span className={`inline-block size-5 rounded-full bg-white shadow transition-transform ${withQr ? "translate-x-6" : "translate-x-1"}`} />
         </button>
       </div>
+
+      <AnimatePresence initial={false}>
+        {withQr && (
+          <motion.div
+            initial={{ opacity: 0, height: 0 }}
+            animate={{ opacity: 1, height: "auto" }}
+            exit={{ opacity: 0, height: 0 }}
+            className="overflow-hidden"
+          >
+            <p className="mb-2 mt-4 text-[10px] font-semibold uppercase tracking-[0.2em] text-muted">{t("collect_sheet_mode_label")}</p>
+            <div role="radiogroup" aria-label={t("collect_sheet_mode_label")} className="grid gap-2 sm:grid-cols-2">
+              {modes.map((m) => {
+                const active = qrMode === m.value;
+                return (
+                  <button
+                    key={m.value}
+                    type="button"
+                    role="radio"
+                    aria-checked={active}
+                    disabled={busy}
+                    onClick={() => {
+                      if (active) return;
+                      if (url) onPublish(withQr, m.value);
+                      else setDraftMode(m.value);
+                    }}
+                    className={`flex items-start gap-3 rounded-2xl border p-3.5 text-left transition-colors disabled:opacity-60 ${
+                      active ? "border-[#1a3c34] bg-[#f0faf6]" : "border-black/10 bg-white hover:border-black/16"
+                    }`}
+                  >
+                    <span
+                      className={`mt-0.5 flex size-4 shrink-0 items-center justify-center rounded-full border-2 ${
+                        active ? "border-[#1a3c34]" : "border-black/20"
+                      }`}
+                    >
+                      {active && <span className="size-2 rounded-full bg-[#1a3c34]" />}
+                    </span>
+                    <span className="min-w-0">
+                      <span className="block text-sm font-semibold text-foreground">{m.title}</span>
+                      <span className="mt-0.5 block text-xs text-foreground/55">{m.desc}</span>
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       <div className="mt-4 flex flex-wrap gap-2">
         {url ? (
@@ -683,7 +749,7 @@ function SheetCard({
           <button
             type="button"
             disabled={busy}
-            onClick={() => onPublish(withQr)}
+            onClick={() => onPublish(withQr, qrMode)}
             className="inline-flex h-11 items-center gap-1.5 rounded-full bg-[#1a3c34] px-5 text-[15px] font-semibold text-white hover:opacity-90 disabled:opacity-60"
           >
             {busy ? <Loader2 className="size-4 animate-spin" /> : <FileSpreadsheet className="size-4" />}
@@ -695,7 +761,7 @@ function SheetCard({
   );
 }
 
-function PayCard({
+export function PayCard({
   entry,
   collection,
   isMine,
@@ -714,7 +780,6 @@ function PayCard({
 }) {
   const t = useTranslations();
   const { copied, copy } = useCopy();
-  const qr = buildTransferQrUrl(collection.bankCode, collection.accountNumber, entry.amount, entry.transferContent);
 
   return (
     <motion.div
@@ -745,15 +810,19 @@ function PayCard({
       ) : (
         <div className="space-y-4 px-5 py-5">
           <p className="text-sm text-foreground/65">{t("collect_pay_step_scan")}</p>
-          <div className="mx-auto w-full max-w-[260px] overflow-hidden rounded-2xl border border-black/6 bg-white p-2">
-            {/* eslint-disable-next-line @next/next/no-img-element -- ảnh QR động từ qr.sepay.vn */}
-            <img src={qr} alt={t("collect_pay_qr_alt")} className="aspect-square w-full object-contain" />
-          </div>
+          <BankQr
+            bankCode={collection.bankCode}
+            accountNumber={collection.accountNumber}
+            amount={entry.amount}
+            content={entry.transferContent}
+            fileName={`qr-thu-tien-${entry.code}.png`}
+          />
 
           <div className="divide-y divide-black/6 rounded-2xl border border-black/6">
             {[
               { key: "bank", label: t("collect_pay_bank"), value: bankLabel(collection.bankCode), copyValue: null },
               { key: "acc", label: t("collect_pay_account"), value: collection.accountNumber, copyValue: collection.accountNumber },
+              { key: "holder", label: t("collect_pay_holder"), value: collection.accountName, copyValue: null },
               { key: "amount", label: t("collect_pay_amount"), value: fmtVnd(entry.amount), copyValue: String(Math.round(entry.amount)) },
               { key: "content", label: t("collect_pay_content"), value: entry.transferContent, copyValue: entry.transferContent },
             ].map((row) => (
@@ -775,9 +844,17 @@ function PayCard({
             ))}
           </div>
 
+          {collection.autoConfirm && (
+            <p className="flex items-start gap-2 rounded-2xl bg-[#f0faf6] px-4 py-3 text-sm text-[#1a3c34]">
+              <Zap className="mt-0.5 size-4 shrink-0" />
+              {t("collect_pay_auto_hint")}
+            </p>
+          )}
+
           {entry.status === "claimed" ? (
             <div className="flex items-center justify-center gap-2 rounded-full bg-blue-50 px-4 py-3 text-sm font-semibold text-blue-700 ring-1 ring-blue-200">
-              <Loader2 className="size-4 animate-spin" /> {t("collect_pay_waiting_host")}
+              <Loader2 className="size-4 animate-spin" />{" "}
+              {collection.autoConfirm ? t("collect_pay_waiting_bank") : t("collect_pay_waiting_host")}
             </div>
           ) : (
             !isHost && (
@@ -860,8 +937,8 @@ function EntryList({
                   <span className="mt-0.5 flex items-center gap-2">
                     <span className="text-sm font-bold tabular-nums text-[#1a3c34]">{fmtVnd(e.amount)}</span>
                     <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold ring-1 ${STATUS_STYLE[e.status]}`}>
-                      {e.status === "paid" && <Check className="size-3" />}
-                      {statusLabel[e.status]}
+                      {e.status === "paid" && (e.confirmedBy === "auto" ? <Zap className="size-3" /> : <Check className="size-3" />)}
+                      {e.status === "paid" && e.confirmedBy === "auto" ? t("collect_status_paid_auto") : statusLabel[e.status]}
                     </span>
                   </span>
                 </span>

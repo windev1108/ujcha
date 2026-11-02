@@ -1334,6 +1334,13 @@ model HostPayoutProfile {
   user          User     @relation(fields: [userId], references: [id], onDelete: Cascade)
   bankCode      String
   accountNumber String
+  /// Tên chủ tài khoản (in hoa, không dấu) — điền sẵn lần mở phòng sau
+  accountName   String?
+  /// Tự xác nhận (tuỳ chọn, cấu hình 1 lần cho mọi đơn nhóm): SePay của chủ nhóm gọi /webhooks/sepay/host/{webhookToken}
+  webhookToken  String?   @unique
+  /// API key SePay gửi kèm header Authorization: Apikey <key>
+  webhookSecret String?
+  lastWebhookAt DateTime?
   createdAt     DateTime @default(now())
   updatedAt     DateTime @updatedAt
 }
@@ -1347,15 +1354,18 @@ model GroupCollection {
   /// Snapshot tài khoản nhận lúc mở phòng
   bankCode       String
   accountNumber  String
-  /// Tên hiển thị cạnh QR (tên chủ nhóm) — không bắt nhập tên chủ tài khoản
+  /// Tên chủ tài khoản chủ nhóm nhập (in hoa, không dấu) — hiện cạnh QR để thành viên đối chiếu
   accountName    String
   /// Google Sheet công khai (chỉ xem) để cả nhóm theo dõi — đồng bộ mỗi khi trạng thái đổi
   sheetId        String?
   sheetUrl       String?
   sheetWithQr    Boolean                @default(false)
+  /// Kiểu QR trên bảng: per_member (QR riêng điền sẵn số tiền) | single (1 QR chung, tự nhập số tiền)
+  sheetQrMode    String                 @default("per_member")
   /// Bảng đã được chuyển vào thùng rác Drive (thu xong / quá hạn / đơn huỷ) — dữ liệu vẫn ở DB
   sheetDeletedAt DateTime?
   entries        GroupCollectionEntry[]
+  transactions   GroupCollectionTransaction[]
   createdAt      DateTime               @default(now())
   updatedAt      DateTime               @updatedAt
 
@@ -1378,8 +1388,27 @@ model GroupCollectionEntry {
   paidAt        DateTime?
   /// Giá trị ô "Đã chuyển" hệ thống ghi lên Google Sheet lần gần nhất — để biết ô đổi do thành viên tick hay do app
   sheetTick     Boolean?
+  /// Ai xác nhận đã nhận: host (bấm tay) | auto (webhook SePay)
+  confirmedBy   String?
   createdAt     DateTime                   @default(now())
   updatedAt     DateTime                   @updatedAt
 
+  @@index([collectionId])
+}
+
+/// Giao dịch SePay của chủ nhóm khớp mã khoản thu — chỉ lưu giao dịch khớp, để chống ghi trùng khi SePay gửi lại.
+model GroupCollectionTransaction {
+  id              String          @id @default(uuid()) @db.Uuid
+  collectionId    String          @db.Uuid
+  collection      GroupCollection @relation(fields: [collectionId], references: [id], onDelete: Cascade)
+  entryId         String?         @db.Uuid
+  hostUserId      String          @db.Uuid
+  providerTxId    String
+  amount          Decimal         @db.Decimal(12, 2)
+  content         String
+  transactionDate DateTime?
+  createdAt       DateTime        @default(now())
+
+  @@unique([hostUserId, providerTxId])
   @@index([collectionId])
 }

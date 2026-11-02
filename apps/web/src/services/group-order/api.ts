@@ -327,13 +327,19 @@ export interface GroupCollectionEntry {
   status: GroupCollectionEntryStatus
   claimedAt: string | null
   paidAt: string | null
+  /** host: chủ nhóm bấm xác nhận; auto: webhook SePay tự xác nhận. */
+  confirmedBy: 'host' | 'auto' | null
 }
+
+export type GroupCollectionQrMode = 'per_member' | 'single'
 
 export interface GroupCollection {
   id: string
   bankCode: string
   accountNumber: string
   accountName: string
+  /** Chủ nhóm đã nối webhook SePay — tiền vào tự chuyển "Đã nhận". */
+  autoConfirm: boolean
   orderPaymentCode: string | null
   totalAmount: number
   collectedAmount: number
@@ -342,6 +348,8 @@ export interface GroupCollection {
   /** Google Sheet chỉ-xem để gửi cả nhóm; null khi chưa tạo. */
   sheetUrl: string | null
   sheetWithQr: boolean
+  /** per_member: QR riêng điền sẵn số tiền; single: 1 QR tài khoản chung, tự nhập số tiền. */
+  sheetQrMode: GroupCollectionQrMode
   /** Bảng đã được dọn khỏi Drive (thu xong / quá hạn / đơn huỷ); null khi chưa. */
   sheetDeletedAt: string | null
   updatedAt: string
@@ -362,7 +370,7 @@ export async function fetchGroupCollection(token: string): Promise<GroupCollecti
 export async function openGroupCollection(
   token: string,
   sessionToken: string,
-  payload: { bankCode: string; accountNumber: string },
+  payload: { bankCode: string; accountNumber: string; accountName: string },
 ): Promise<GroupCollectionView> {
   const { data } = await api.post<GroupCollectionView>(`/group-orders/${token}/collection`, {
     sessionToken,
@@ -401,10 +409,12 @@ export async function publishGroupCollectionSheet(
   token: string,
   sessionToken: string,
   withQr: boolean,
+  qrMode?: GroupCollectionQrMode,
 ): Promise<GroupCollectionView> {
   const { data } = await api.post<GroupCollectionView>(`/group-orders/${token}/collection/sheet`, {
     sessionToken,
     withQr,
+    qrMode,
   })
   return data
 }
@@ -417,9 +427,33 @@ export async function downloadGroupCollectionXlsx(token: string, sessionToken: s
   return data
 }
 
-export async function fetchMyPayoutProfile(): Promise<{ bankCode: string; accountNumber: string } | null> {
-  const { data } = await api.get<{ bankCode: string; accountNumber: string } | null>(
+export interface PayoutProfile {
+  bankCode: string
+  accountNumber: string
+  accountName: string
+  /** Tự xác nhận bằng webhook SePay — cấu hình 1 lần, áp dụng cho mọi đơn nhóm của chủ nhóm. */
+  autoConfirm: {
+    enabled: boolean
+    webhookUrl: string | null
+    apiKey: string | null
+    lastWebhookAt: string | null
+  }
+}
+
+export async function fetchMyPayoutProfile(): Promise<PayoutProfile | null> {
+  const { data } = await api.get<PayoutProfile | null>(
     '/group-orders/me/payout-profile',
   )
   return data || null
+}
+
+/** Tạo URL webhook + API key để dán vào SePay. Gọi lại = API key mới (key cũ hết hiệu lực). */
+export async function enableAutoConfirm(): Promise<PayoutProfile | null> {
+  const { data } = await api.post<PayoutProfile | null>('/group-orders/me/payout-profile/sepay')
+  return data
+}
+
+export async function disableAutoConfirm(): Promise<PayoutProfile | null> {
+  const { data } = await api.delete<PayoutProfile | null>('/group-orders/me/payout-profile/sepay')
+  return data
 }
