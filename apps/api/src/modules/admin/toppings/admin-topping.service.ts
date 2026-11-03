@@ -8,6 +8,7 @@ import { OOS_TOPPING_KEY } from '../../topping/topping.service';
 import { SetToppingRecipeDto } from './dto/set-topping-recipe.dto';
 import { RenameToppingDto } from './dto/rename-topping.dto';
 import { DeleteToppingDto } from './dto/delete-topping.dto';
+import { SetToppingImageDto } from './dto/set-topping-image.dto';
 import { findProductIdsByToppingNameKeys } from '../../../helper/topping-recipe';
 import { PricingService } from '../../pricing/pricing.service';
 import { Prisma } from '@prisma/client';
@@ -250,6 +251,51 @@ export class AdminToppingService {
       this.redis.delByPattern('ujcha:products:list:*'),
     ]);
     return { nameKey: newKey, name: newName, updatedProducts: productIds.length };
+  }
+
+  /** Gán (hoặc gỡ khi null) ảnh cho topping trên MỌI sản phẩm có topping trùng nameKey. */
+  async setImage(dto: SetToppingImageDto) {
+    const nameKey = toppingNameKey(dto.name);
+    if (!nameKey) {
+      throw new BadRequestException({
+        message: 'Tên topping không hợp lệ.',
+        code: 'TOPPING_NAME_INVALID',
+      });
+    }
+    const imageUrl = dto.imageUrl?.trim() || null;
+
+    const products = await this.prisma.product.findMany({
+      select: { id: true, toppings: true },
+    });
+    const touched = products.flatMap((p) => {
+      const arr = Array.isArray(p.toppings)
+        ? (p.toppings as Record<string, unknown>[])
+        : [];
+      let changed = false;
+      const next = arr.map((t) => {
+        if (toppingNameKey(String(t?.name ?? '')) !== nameKey) return t;
+        if ((t.imageUrl ?? null) === imageUrl) return t;
+        changed = true;
+        if (imageUrl) return { ...t, imageUrl };
+        // eslint-disable-next-line @typescript-eslint/no-unused-vars
+        const { imageUrl: _drop, ...rest } = t;
+        return rest;
+      });
+      return changed ? [{ id: p.id, toppings: next }] : [];
+    });
+
+    if (touched.length) {
+      await this.prisma.$transaction(
+        touched.map((p) =>
+          this.prisma.product.update({
+            where: { id: p.id },
+            data: { toppings: p.toppings as Prisma.InputJsonValue },
+          }),
+        ),
+      );
+      await this.redis.delByPattern('ujcha:products:list:*');
+    }
+    return { nameKey, imageUrl, updatedProducts: touched.length };
   }
 
   /**

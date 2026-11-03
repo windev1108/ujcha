@@ -105,3 +105,14 @@ export async function updateAnnouncementConfig(
   const { data } = await api.patch("/admin/store/announcement", payload);
   return data;
 }
+export interface StoreLiveStatus extends StoreStatusConfig {
+  withinHours: boolean;
+  effectiveStatus: StoreOperationStatus;
+  isOpenForOrders: boolean;
+}
+
+/** Trạng thái thực tế (đã đối chiếu giờ mở cửa) — cùng nguồn backend dùng để chặn đơn. */
+export async function fetchStoreLiveStatus(): Promise<StoreLiveStatus> {
+  const { data } = await api.get<StoreLiveStatus>("/store/status");
+  return data;
+}

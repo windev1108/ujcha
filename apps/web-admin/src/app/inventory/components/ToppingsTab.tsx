@@ -2,7 +2,7 @@
 
 import { Button, Card, CardContent, Input, Spinner, Switch } from "@heroui/react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, PackageX, Pencil, Search, Trash2, X } from "lucide-react";
+import { Check, ImagePlus, PackageX, Pencil, Search, Trash2, X } from "lucide-react";
 import { useMemo, useState } from "react";
 
 import { adminKeys } from "@/services/admin/keys";
@@ -12,6 +12,7 @@ import {
   renameAdminTopping,
   setAdminToppingOutOfStock,
 } from "@/services/admin/toppings-api";
+import ToppingImageEditor from "./ToppingImageEditor";
 import ToppingRecipeEditor from "./ToppingTabEditor";
 
 
@@ -19,6 +20,7 @@ export function ToppingsTab() {
   const queryClient = useQueryClient();
   const [search, setSearch] = useState("");
   const [openKey, setOpenKey] = useState<string | null>(null);
+  const [imageKey, setImageKey] = useState<string | null>(null);
   const { data: toppings = [], isLoading } = useQuery({
     queryKey: adminKeys.toppings,
     queryFn: fetchAdminToppings,
@@ -106,7 +108,7 @@ export function ToppingsTab() {
         <p className="text-sm text-foreground/50">
           Bật &quot;Hết hàng&quot; cho 1 tên topping — mọi sản phẩm có topping trùng tên sẽ tự ẩn
           topping đó trên app khách, không cần vào từng sản phẩm để tắt. Bấm biểu tượng bút để
-          đổi tên — mọi sản phẩm có topping này sẽ cập nhật theo.
+          đổi tên, bấm vào ảnh để thêm/đổi ảnh — mọi sản phẩm có topping này sẽ cập nhật theo.
         </p>
       </div>
 
@@ -160,16 +162,23 @@ export function ToppingsTab() {
             {filtered.map((t) => (
               <div key={t.nameKey} className={t.isOutOfStock ? "bg-amber-50/50" : ""}>
                 <div className="flex items-center justify-between gap-4 px-5 py-3.5 transition-colors">
-                  {t.imageUrl ? (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img
-                      src={t.imageUrl}
-                      alt={t.name}
-                      className="size-10 shrink-0 rounded-xl object-cover ring-1 ring-black/8"
-                    />
-                  ) : (
-                    <div className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-surface-card text-base">🍡</div>
-                  )}
+                  <button
+                    type="button"
+                    aria-label={t.imageUrl ? `Đổi ảnh ${t.name}` : `Thêm ảnh ${t.name}`}
+                    title={t.imageUrl ? "Đổi ảnh" : "Thêm ảnh"}
+                    onClick={() => setImageKey((k) => (k === t.nameKey ? null : t.nameKey))}
+                    className="group relative size-10 shrink-0 overflow-hidden rounded-xl ring-1 ring-black/8 transition hover:ring-[#1a3c34]/40"
+                  >
+                    {t.imageUrl ? (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img src={t.imageUrl} alt={t.name} className="size-full object-cover" />
+                    ) : (
+                      <span className="flex size-full items-center justify-center bg-surface-card text-base">🍡</span>
+                    )}
+                    <span className="absolute inset-0 flex items-center justify-center bg-black/45 text-white opacity-0 transition-opacity group-hover:opacity-100">
+                      <ImagePlus className="size-4" />
+                    </span>
+                  </button>
                   <div className="min-w-0 flex-1">
                     {editingKey === t.nameKey ? (
                       <form
@@ -295,6 +304,13 @@ export function ToppingsTab() {
                       </Button>
                     </div>
                   </div>
+                )}
+                {imageKey === t.nameKey && (
+                  <ToppingImageEditor
+                    key={`img-${t.nameKey}-${t.imageUrl ?? ""}`}
+                    topping={t}
+                    onClose={() => setImageKey(null)}
+                  />
                 )}
                 {openKey === t.nameKey && (
                   <ToppingRecipeEditor

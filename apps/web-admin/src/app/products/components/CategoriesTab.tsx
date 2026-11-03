@@ -24,7 +24,8 @@ import {
   updateAdminCategory,
 } from "@/services/admin/categories-api";
 import type { AdminCategory } from "@/services/admin/types";
-import { markupToInput, parseMarkupInput } from "@/lib/pricing-format";
+import { marginToInput, parseMarginInput } from "@/lib/pricing-format";
+import { MARGIN_HINT } from "@/lib/pricing-margin";
 
 // ─── Category form modal ──────────────────────────────────────────────────────
 
@@ -33,7 +34,7 @@ type CategoryFormData = {
   slug: string;
   sortOrder: string;
   thumbnail: string;
-  pricingMarkupPercent: string;
+  pricingMarginPercent: string;
 };
 
 function CategoryModal({
@@ -54,8 +55,8 @@ function CategoryModal({
   const [sortOrder, setSortOrder] = useState(String(initial?.sortOrder ?? 0));
   const [thumbnail, setThumbnail] = useState(initial?.thumbnail ?? "");
   const [thumbError, setThumbError] = useState(false);
-  const [markup, setMarkup] = useState(markupToInput(initial?.pricingMarkupPercent));
-  const markupParsed = parseMarkupInput(markup);
+  const [margin, setMargin] = useState(marginToInput(initial?.pricingMarginPercent));
+  const marginParsed = parseMarginInput(margin);
   return (
     <>
       <Modal.Header className="border-b border-black/6 px-5 py-4">
@@ -95,19 +96,19 @@ function CategoryModal({
           />
         </div>
         <div className="flex flex-col gap-1.5">
-          <Label className="text-xs font-semibold uppercase tracking-wide text-foreground/60">Markup giá tự động (%)</Label>
+          <Label className="text-xs font-semibold uppercase tracking-wide text-foreground/60">Biên lợi nhuận gộp (%)</Label>
           <Input
             inputMode="decimal"
-            value={markup}
-            onChange={(e) => setMarkup(e.target.value)}
+            value={margin}
+            onChange={(e) => setMargin(e.target.value)}
             placeholder="Để trống = kế thừa mặc định toàn shop"
             className="rounded-xl"
             disabled={isPending}
           />
-          <p className={`text-[11px] ${markupParsed.ok ? "text-foreground/40" : "text-red-500"}`}>
-            {markupParsed.ok
-              ? "VD 150 → giá = giá vốn × 2,5. Áp dụng cho món trong danh mục chưa có markup riêng."
-              : "Markup không hợp lệ (0–10.000)."}
+          <p className={`text-[11px] ${marginParsed.ok ? "text-foreground/40" : "text-red-500"}`}>
+            {marginParsed.ok
+              ? `${MARGIN_HINT} Áp dụng cho món trong danh mục chưa có biên riêng.`
+              : "Biên không hợp lệ (0–99,99%)."}
           </p>
         </div>
         <div className="flex flex-col gap-1.5">
@@ -144,8 +145,8 @@ function CategoryModal({
         <Button variant="ghost" onPress={onClose} isDisabled={isPending}>Hủy</Button>
         <Button
           className="rounded-full bg-[#1a3c34] font-semibold text-white"
-          onPress={() => onSave({ name, slug, sortOrder, thumbnail, pricingMarkupPercent: markup })}
-          isDisabled={isPending || !name.trim() || !markupParsed.ok}
+          onPress={() => onSave({ name, slug, sortOrder, thumbnail, pricingMarginPercent: margin })}
+          isDisabled={isPending || !name.trim() || !marginParsed.ok}
         >
           {isPending ? "Đang lưu…" : mode === "create" ? "Thêm" : "Lưu"}
         </Button>
@@ -170,13 +171,13 @@ export function CategoriesTab() {
 
   const createMut = useMutation({
     mutationFn: (d: CategoryFormData) => {
-      const pr = parseMarkupInput(d.pricingMarkupPercent);
+      const pr = parseMarginInput(d.pricingMarginPercent);
       return createAdminCategory({
         name: d.name.trim(),
         slug: d.slug.trim() || undefined,
         sortOrder: Number.parseInt(d.sortOrder, 10) || 0,
         thumbnail: d.thumbnail.trim() || null,
-        ...(pr.ok && pr.value != null ? { pricingMarkupPercent: pr.value } : {}),
+        ...(pr.ok && pr.value != null ? { pricingMarginPercent: pr.value } : {}),
       })
     },
     onSuccess: () => {
@@ -187,13 +188,13 @@ export function CategoriesTab() {
 
   const updateMut = useMutation({
     mutationFn: (d: CategoryFormData) => {
-      const pr = parseMarkupInput(d.pricingMarkupPercent);
+      const pr = parseMarginInput(d.pricingMarginPercent);
       return updateAdminCategory(editCat!.id, {
         name: d.name.trim(),
         slug: d.slug.trim() || undefined,
         sortOrder: Number.parseInt(d.sortOrder, 10) || 0,
         thumbnail: d.thumbnail.trim() || null,
-        pricingMarkupPercent: pr.ok ? pr.value : null,
+        pricingMarginPercent: pr.ok ? pr.value : null,
       })
     },
     onSuccess: () => {
@@ -300,7 +301,7 @@ export function CategoriesTab() {
                           {c.sortOrder}
                         </Table.Cell>
                         <Table.Cell className="px-5 py-4 text-sm tabular-nums text-foreground/60">
-                          {c.pricingMarkupPercent != null ? `${Number(c.pricingMarkupPercent)}%` : <span className="text-foreground/30">Kế thừa</span>}
+                          {c.pricingMarginPercent != null ? `${Number(c.pricingMarginPercent)}%` : <span className="text-foreground/30">Kế thừa</span>}
                         </Table.Cell>
                         <Table.Cell className="px-5 py-4 text-sm text-foreground/60">
                           {c._count?.products ?? 0}

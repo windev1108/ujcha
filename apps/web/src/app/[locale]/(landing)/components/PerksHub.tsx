@@ -46,8 +46,10 @@ export function PerksHub() {
   const percentTiers = tiers.filter((x) => x.discountType === "percent");
   const maxPercent = percentTiers.length ? Math.max(...percentTiers.map((x) => x.discountValue)) : null;
   const reward = group?.hostReward?.isEnabled ? group.hostReward : null;
-  const earnPercent = promotions?.pointConfig ? Number(promotions.pointConfig.earnPercent) : 0;
   const campaign = promotions?.campaign ?? null;
+  const basePercent = promotions?.pointConfig ? Number(promotions.pointConfig.earnPercent) : 0;
+  // Campaign đang chạy thay hẳn tỉ lệ gốc khi tích điểm (PointPolicyService.resolve), nên hiển thị đúng số của campaign.
+  const earnPercent = campaign ? Number(campaign.earnPercent) : basePercent;
   const referralOn = !!referral?.isActive;
   const isLoggedIn = !!useAuthStore((s) => s.accessToken);
   // Điểm chào mừng cộng cho mọi tài khoản mới khi chương trình giới thiệu đang bật (PointService.grantSignupBonus).
@@ -166,7 +168,12 @@ export function PerksHub() {
                   )}
                 </div>
                 <p className="mt-5 text-[10px] font-semibold uppercase tracking-[0.2em] text-muted">{t("home_points_eyebrow")}</p>
-                <h3 className="mt-1 text-lg font-semibold text-foreground">{t("home_points_title", { value: earnPercent })}</h3>
+                <h3 className="mt-1 flex flex-wrap items-baseline gap-x-2 text-lg font-semibold text-foreground">
+                  {t("home_points_title", { value: earnPercent })}
+                  {campaign && basePercent > 0 && basePercent !== earnPercent && (
+                    <span className="text-sm font-medium tabular-nums text-muted line-through">{basePercent}%</span>
+                  )}
+                </h3>
                 <p className="mt-1.5 text-sm leading-relaxed text-foreground/60">{t("home_points_desc")}</p>
                 <span className="mt-auto inline-flex items-center gap-1 pt-5 text-sm font-semibold text-[#1a3c34] group-hover:underline">
                   {t("home_points_cta")} <ArrowRight className="size-4" />

@@ -96,6 +96,7 @@ export function StoreHoursTab() {
       await qc.invalidateQueries({ queryKey: STATUS_KEY });
       await qc.invalidateQueries({ queryKey: ["store", "location"] });
       await qc.invalidateQueries({ queryKey: ["store", "status"] }); // đồng bộ modal FE user ngay
+      await qc.invalidateQueries({ queryKey: ["admin", "store", "live-status"] });
     },
     onError: (e) => void showAlert(axiosMsg(e), "Lỗi"),
   });

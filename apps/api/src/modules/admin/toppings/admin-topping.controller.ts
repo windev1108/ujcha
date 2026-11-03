@@ -20,6 +20,7 @@ import { SetToppingOutOfStockDto } from '../../topping/dto/set-topping-out-of-st
 import { SetToppingRecipeDto } from './dto/set-topping-recipe.dto';
 import { RenameToppingDto } from './dto/rename-topping.dto';
 import { DeleteToppingDto } from './dto/delete-topping.dto';
+import { SetToppingImageDto } from './dto/set-topping-image.dto';
 
 @ApiTags('admin-toppings')
 @ApiBearerAuth('admin-access-token')
@@ -64,6 +65,15 @@ export class AdminToppingController {
   })
   rename(@Body() dto: RenameToppingDto) {
     return this.service.rename(dto);
+  }
+
+  @Patch('image')
+  @HttpCode(200)
+  @ApiOperation({
+    summary: 'Gán / gỡ ảnh cho 1 topping toàn shop — cập nhật mọi sản phẩm có topping trùng tên',
+  })
+  setImage(@Body() dto: SetToppingImageDto) {
+    return this.service.setImage(dto);
   }
 
   @Delete()

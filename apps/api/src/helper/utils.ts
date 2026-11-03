@@ -291,7 +291,7 @@ const PRICING_INTERNAL_KEYS = [
   'costPrice',
   'autoPrice',
   'pricingMode',
-  'pricingMarkupPercent',
+  'pricingMarginPercent',
   'pricingSnapshotJson',
   'pricingComputedAt',
   'recipeNote',

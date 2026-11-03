@@ -46,3 +46,15 @@ export async function deleteGlobalTopping(
   );
   return data;
 }
+
+/** Gán ảnh (null = gỡ) cho topping trên mọi sản phẩm có topping trùng tên. */
+export async function setAdminToppingImage(
+  name: string,
+  imageUrl: string | null,
+): Promise<{ nameKey: string; imageUrl: string | null; updatedProducts: number }> {
+  const { data } = await api.patch<{ nameKey: string; imageUrl: string | null; updatedProducts: number }>(
+    "/admin/toppings/image",
+    { name, imageUrl },
+  );
+  return data;
+}

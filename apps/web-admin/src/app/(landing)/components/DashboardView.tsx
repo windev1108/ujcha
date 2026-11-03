@@ -10,6 +10,7 @@ import { DashboardMetricCards } from "./DashboardMetricCards";
 import { DiscountAppliedCard } from "./DiscountAppliedCard";
 import { InventoryStatusCard } from "./InventoryStatusCard";
 import { RecentOrdersTable } from "./RecentOrdersTable";
+import { StoreStatusBadge } from "./StoreStatusBadge";
 import { TopProductsCard } from "./TopProductsCard";
 
 const RevenueLineChart = dynamic(
@@ -36,7 +37,10 @@ export function DashboardView() {
         <p className="text-[11px] font-bold uppercase tracking-[0.22em] text-[#5a8f7a]">
           Vận hành &amp; hiệu suất
         </p>
-        <h1 className="text-2xl font-bold tracking-tight text-[#1a3c34] sm:text-3xl">Tổng quan</h1>
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+          <h1 className="text-2xl font-bold tracking-tight text-[#1a3c34] sm:text-3xl">Tổng quan</h1>
+          <StoreStatusBadge />
+        </div>
         <p className="text-sm text-foreground/55">
           Số liệu 7 ngày gần nhất so với 7 ngày trước (UTC). Biểu đồ doanh thu theo ngày chỉ tính đơn đã thanh
           toán.
