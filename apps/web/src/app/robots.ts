@@ -1,7 +1,8 @@
 import type { MetadataRoute } from "next";
+import { absoluteUrl } from "@/lib/seo";
 
-const SITE_URL = process.env.NEXT_PUBLIC_SITE_URL ?? "https://ujcha.vercel.app";
-
+// /register, /group-order/* KHÔNG chặn ở đây: bot preview (Zalo, Messenger, Twitter…) cần đọc được
+// thẻ og:image khi người dùng share link. Các trang đó tự đặt meta noindex.
 export default function robots(): MetadataRoute.Robots {
   return {
     rules: [
@@ -13,14 +14,14 @@ export default function robots(): MetadataRoute.Robots {
           "/cart",
           "/orders",
           "/profile",
-          "/login",
-          "/register",
-          "/forgot-password",
+          "/notifications",
           "/loyalty",
           "/feedback",
+          "/forgot-password",
+          "/api/",
         ],
       },
     ],
-    sitemap: `${SITE_URL}/sitemap.xml`,
+    sitemap: absoluteUrl("/sitemap.xml"),
   };
 }

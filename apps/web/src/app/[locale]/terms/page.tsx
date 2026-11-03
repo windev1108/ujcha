@@ -1,13 +1,15 @@
 import type { Metadata } from "next";
 import { ScrollText } from "lucide-react";
 import { getTranslations } from "next-intl/server";
+import { buildMetadata } from "@/lib/seo";
 
 export async function generateMetadata(): Promise<Metadata> {
   const t = await getTranslations();
-  return {
+  return buildMetadata({
     title: t("terms_of_service"),
     description: t("terms_intro"),
-  };
+    path: "/terms",
+  });
 }
 
 export default async function TermsPage() {

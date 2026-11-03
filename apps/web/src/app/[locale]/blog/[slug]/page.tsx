@@ -2,11 +2,11 @@ import type { Metadata } from "next";
 import { Suspense } from "react";
 import { Loader2 } from "lucide-react";
 import { BlogPostShell } from "./components/BlogPostShell";
+import { OG_IMAGE, SITE_URL, absoluteUrl, buildMetadata } from "@/lib/seo";
 
 export const revalidate = 3600;
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:5000";
-const SITE_URL = process.env.NEXT_PUBLIC_SITE_URL ?? "https://ujcha.vercel.app";
 
 function stripHtml(html: string) {
   return html
@@ -26,50 +26,18 @@ export async function generateMetadata(
     if (!res.ok) return { title: "Bài viết" };
     const post = await res.json();
     const description = stripHtml(post.content ?? "").slice(0, 155);
-    const canonicalUrl = `${SITE_URL}/blog/${slug}`;
-    return {
+    return buildMetadata({
       title: post.title,
       description,
-      alternates: {
-        canonical: canonicalUrl,
-        languages: {
-          vi: `${SITE_URL}/blog/${slug}`,
-          en: `${SITE_URL}/blog/${slug}`,
-          "x-default": `${SITE_URL}/blog/${slug}`,
-        },
-      },
-      openGraph: {
-        title: post.title,
-        description,
-        type: "article",
+      path: `/blog/${slug}`,
+      type: "article",
+      images: post.thumbnail ? [{ url: post.thumbnail, alt: post.title, width: 1200, height: 630 }] : undefined,
+      extra: {
         publishedTime: post.publishedAt,
         modifiedTime: post.updatedAt,
         authors: ["UjCha"],
-        url: canonicalUrl,
-        siteName: "UjCha",
-        ...(post.thumbnail
-          ? { images: [{ url: post.thumbnail, alt: post.title, width: 1200, height: 630 }] }
-          : {
-            images: [
-              {
-                url: `/api/og?title=${encodeURIComponent(post.title)}&description=${encodeURIComponent(description)}`,
-                width: 1200,
-                height: 630,
-                alt: post.title,
-              },
-            ],
-          }),
       },
-      twitter: {
-        card: "summary_large_image",
-        title: post.title,
-        description,
-        images: [
-          post.thumbnail ??
-          `/api/og?title=${encodeURIComponent(post.title)}&description=${encodeURIComponent(description)}`,
-        ],
-      },
-    };
+    });
   } catch {
     return { title: "Bài viết" };
   }
@@ -107,9 +75,7 @@ export default async function BlogPostPage({
         datePublished: post.publishedAt,
         dateModified: post.updatedAt ?? post.publishedAt,
         url: `${SITE_URL}/blog/${slug}`,
-        image:
-          post.thumbnail ??
-          `${SITE_URL}/api/og?title=${encodeURIComponent(post.title ?? "")}&description=${encodeURIComponent(stripHtml(post.content ?? "").slice(0, 120))}`,
+        image: post.thumbnail ?? absoluteUrl(OG_IMAGE.url),
         inLanguage: locale === "vi" ? "vi-VN" : "en-US",
         author: {
           "@type": "Organization",

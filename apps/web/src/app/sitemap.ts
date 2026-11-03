@@ -1,62 +1,67 @@
 import type { MetadataRoute } from "next";
+import { env } from "@/config/env";
+import { absoluteUrl } from "@/lib/seo";
 
-const SITE_URL = process.env.NEXT_PUBLIC_SITE_URL ?? "https://ujcha.vercel.app";
-const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:5000";
-const locales = ["vi", "en"];
+export const revalidate = 3600;
 
-async function getBlogPosts(): Promise<{ slug: string; updatedAt?: string; publishedAt?: string }[]> {
+// Site dùng localePrefix "never": 1 URL phục vụ cả vi/en theo cookie, nên không khai báo hreflang.
+
+async function getJson<T>(path: string): Promise<T | null> {
   try {
-    const res = await fetch(`${API_URL}/blog/posts?limit=200&status=published`, {
-      next: { revalidate: 3600 },
-    });
-    if (!res.ok) return [];
-    const data = await res.json();
-    return Array.isArray(data.data) ? data.data : Array.isArray(data) ? data : [];
+    const res = await fetch(`${env.API_URL}${path}`, { next: { revalidate: 3600 } });
+    return res.ok ? ((await res.json()) as T) : null;
   } catch {
-    return [];
+    return null;
   }
 }
 
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   const now = new Date();
 
-  const staticPages = [
-    { path: "", priority: 1.0, changeFrequency: "daily" as const },
-    { path: "/menu", priority: 0.9, changeFrequency: "daily" as const },
-    { path: "/blog", priority: 0.8, changeFrequency: "weekly" as const },
-    { path: "/promotions", priority: 0.8, changeFrequency: "daily" as const },
-    { path: "/about", priority: 0.7, changeFrequency: "monthly" as const },
-    { path: "/group-order", priority: 0.5, changeFrequency: "monthly" as const },
-    { path: "/referral", priority: 0.5, changeFrequency: "monthly" as const },
+  const staticPages: { path: string; priority: number; changeFrequency: "daily" | "weekly" | "monthly" }[] = [
+    { path: "/", priority: 1.0, changeFrequency: "daily" },
+    { path: "/menu", priority: 0.9, changeFrequency: "daily" },
+    { path: "/promotions", priority: 0.8, changeFrequency: "daily" },
+    { path: "/blog", priority: 0.7, changeFrequency: "weekly" },
+    { path: "/group-order", priority: 0.6, changeFrequency: "monthly" },
+    { path: "/referral", priority: 0.5, changeFrequency: "monthly" },
+    { path: "/about", priority: 0.5, changeFrequency: "monthly" },
+    { path: "/privacy", priority: 0.2, changeFrequency: "monthly" },
+    { path: "/terms", priority: 0.2, changeFrequency: "monthly" },
   ];
 
-  const staticEntries: MetadataRoute.Sitemap = staticPages.flatMap(
-    ({ path, priority, changeFrequency }) =>
-      locales.map(() => ({
-        url: `${SITE_URL}/${path}`,
-        lastModified: now,
-        changeFrequency,
-        priority,
-        alternates: {
-          languages: Object.fromEntries(locales.map((l) => [l, `${SITE_URL}/${l}${path}`])),
-        },
-      }))
-  );
+  const [productsRaw, postsRaw] = await Promise.all([
+    getJson<{ slug: string; isAvailable?: boolean; updatedAt?: string }[]>("/products"),
+    getJson<unknown>("/blog/posts?limit=200&status=published"),
+  ]);
 
-  const posts = await getBlogPosts();
-  const blogEntries: MetadataRoute.Sitemap = posts.flatMap((post) =>
-    locales.map((locale) => ({
-      url: `${SITE_URL}/blog/${post.slug}`,
-      lastModified: post.updatedAt ?? post.publishedAt ?? now,
+  const products = Array.isArray(productsRaw) ? productsRaw.filter((p) => p.slug && p.isAvailable !== false) : [];
+  const postList = (Array.isArray(postsRaw)
+    ? postsRaw
+    : Array.isArray((postsRaw as { data?: unknown })?.data)
+      ? (postsRaw as { data: unknown[] }).data
+      : []) as { slug?: string; updatedAt?: string; publishedAt?: string }[];
+
+  return [
+    ...staticPages.map(({ path, priority, changeFrequency }) => ({
+      url: absoluteUrl(path),
+      lastModified: now,
+      changeFrequency,
+      priority,
+    })),
+    ...products.map((p) => ({
+      url: absoluteUrl(`/menu/${p.slug}`),
+      lastModified: p.updatedAt ? new Date(p.updatedAt) : now,
       changeFrequency: "weekly" as const,
-      priority: 0.7,
-      alternates: {
-        languages: Object.fromEntries(
-          locales.map((l) => [l, `${SITE_URL}/${l}/blog/${post.slug}`])
-        ),
-      },
-    }))
-  );
-
-  return [...staticEntries, ...blogEntries];
+      priority: 0.8,
+    })),
+    ...postList
+      .filter((p) => p.slug)
+      .map((p) => ({
+        url: absoluteUrl(`/blog/${p.slug}`),
+        lastModified: new Date(p.updatedAt ?? p.publishedAt ?? now),
+        changeFrequency: "weekly" as const,
+        priority: 0.6,
+      })),
+  ];
 }

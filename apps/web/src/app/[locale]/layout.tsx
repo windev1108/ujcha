@@ -5,9 +5,7 @@ import MainLayout from "@/components/layout/MainLayout";
 import { fontSans, fontSerif } from "@/assets/font";
 import { NextIntlClientProvider } from "next-intl";
 import "@/app/globals.css";
-
-const _rawSiteUrl = process.env.NEXT_PUBLIC_SITE_URL ?? "https://ujcha.vercel.app";
-const SITE_URL = _rawSiteUrl.startsWith("http") ? _rawSiteUrl : `https://${_rawSiteUrl}`;
+import { OG_IMAGE, SITE_URL } from "@/lib/seo";
 
 export const metadata: Metadata = {
   metadataBase: new URL(SITE_URL),
@@ -24,37 +22,20 @@ export const metadata: Metadata = {
   authors: [{ name: "UjCha" }],
   creator: "UjCha",
   publisher: "UjCha",
-  alternates: {
-    canonical: SITE_URL,
-    languages: {
-      vi: `${SITE_URL}/vi`,
-      en: `${SITE_URL}/en`,
-      "x-default": `${SITE_URL}/vi`,
-    },
-  },
   openGraph: {
     type: "website",
     locale: "vi_VN",
     alternateLocale: "en_US",
-    url: SITE_URL,
     siteName: "UjCha",
     title: "UjCha — Matcha & More",
     description: "Matcha ceremonial grade, cà phê và đồ uống thủ công tại UjCha. Nguồn gốc bền vững, chất lượng cao.",
-    images: [
-      {
-        url: "/api/og",
-        width: 1200,
-        height: 630,
-        alt: "UjCha — Matcha ceremonial grade & đồ uống thủ công",
-        type: "image/png",
-      },
-    ],
+    images: [OG_IMAGE],
   },
   twitter: {
     card: "summary_large_image",
     title: "UjCha — Matcha & More",
     description: "Matcha ceremonial grade, cà phê và đồ uống thủ công tại UjCha.",
-    images: ["/api/og"],
+    images: [OG_IMAGE.url],
   },
   icons: {
     icon: [

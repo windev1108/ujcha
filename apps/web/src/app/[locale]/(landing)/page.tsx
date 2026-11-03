@@ -6,32 +6,17 @@ import { ProductGallery } from "@/app/[locale]/(landing)/components/ProductGalle
 import { PerksHub } from "@/app/[locale]/(landing)/components/PerksHub";
 import { PromoBanner } from "@/app/[locale]/(landing)/components/PromoBanner";
 import { ReviewShowcaseSection } from "@/app/[locale]/(landing)/components/ReviewShowcaseSection";
-
-const SITE_URL = process.env.NEXT_PUBLIC_SITE_URL ?? "https://ujcha.vercel.app";
+import { OG_IMAGE, SITE_URL, absoluteUrl, buildMetadata } from "@/lib/seo";
 
 export async function generateMetadata(): Promise<Metadata> {
   const t = await getTranslations();
-  return {
-    title: {
-      absolute: t("home_page_title"),
-    },
+  return buildMetadata({
+    title: { absolute: t("home_page_title") },
+    socialTitle: "UjCha — Matcha & More",
     description:
-      "Khám phá Matcha, cà phê, trà sữa, nước ép và đồ uống tại cửa hàng của chúng tôi. Thưởng thức hương vị tuyệt vời và trải nghiệm đồ uống chất lượng cao.",
-    openGraph: {
-      title: "UjCha — Matcha & More",
-      description:
-        "Khám phá Matcha, cà phê, trà sữa, nước ép và đồ uống tại cửa hàng của chúng tôi. Thưởng thức hương vị tuyệt vời và trải nghiệm đồ uống chất lượng cao.",
-      url: SITE_URL,
-      images: [
-        {
-          url: "/api/og",
-          width: 1200,
-          height: 630,
-          alt: "UjCha — Matcha & More",
-        },
-      ],
-    },
-  };
+      "Matcha Nhật, cà phê và trà thủ công pha mới từng ly, giao tận nơi tại Đà Nẵng. Đặt riêng hay rủ cả nhóm đều có ưu đãi.",
+    path: "/",
+  });
 }
 
 const organizationJsonLd = {
@@ -80,7 +65,7 @@ const organizationJsonLd = {
       description:
         "Matcha ceremonial grade, cà phê và đồ uống thủ công. Nguồn gốc bền vững, giao hàng tận nơi tại Đà Nẵng.",
       url: SITE_URL,
-      image: `${SITE_URL}/api/og`,
+      image: absoluteUrl(OG_IMAGE.url),
       logo: `${SITE_URL}/logo.png`,
       address: {
         "@type": "PostalAddress",

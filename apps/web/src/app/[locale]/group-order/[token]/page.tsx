@@ -8,25 +8,28 @@ import { GroupOrderGoneShell } from "./components/GroupOrderGoneShell";
 import type { GroupOrderState } from "@/services/group-order/api";
 import { env } from "@/config/env";
 import { ROUTES } from "@/lib/routes";
+import { buildMetadata } from "@/lib/seo";
 
-export async function generateMetadata(): Promise<Metadata> {
+export async function generateMetadata({
+  params,
+}: {
+  params: Promise<{ token: string }>;
+}): Promise<Metadata> {
+  const { token } = await params;
   const t = await getTranslations();
-  const title = t("group_order_session_title");
-  const description = "Cùng bạn bè đặt đơn nhóm và nhận ưu đãi giảm giá khi có nhiều người tham gia.";
-  return {
-    title,
-    description,
-    openGraph: {
-      title: "Đặt đơn nhóm cùng UjCha — Càng đông càng rẻ!",
-      description,
-      type: "website",
-    },
-    twitter: {
-      card: "summary_large_image",
-      title: "Đặt đơn nhóm cùng UjCha — Càng đông càng rẻ!",
-      description,
-    },
-  };
+  const go = await fetchGroupOrderSSR(token);
+  const host = go?.participants.find((p) => p.isHost)?.name?.trim();
+  const members = go?.participants.length ?? 0;
+  return buildMetadata({
+    title: t("group_order_session_title"),
+    socialTitle: host ? `${host} mời bạn cùng đặt món tại UjCha` : "Đặt đơn nhóm cùng UjCha — Càng đông càng rẻ!",
+    description:
+      members > 1
+        ? `${members} người đã tham gia. Chọn món của bạn, cả nhóm càng đông càng được giảm giá.`
+        : "Chọn món của bạn trong đơn nhóm — càng đông người tham gia càng được giảm giá.",
+    path: `/group-order/${token}`,
+    noIndex: true,
+  });
 }
 
 async function fetchGroupOrderSSR(token: string): Promise<GroupOrderState | null> {

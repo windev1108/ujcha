@@ -1,13 +1,15 @@
 import type { Metadata } from "next";
 import { Shield } from "lucide-react";
 import { getTranslations } from "next-intl/server";
+import { buildMetadata } from "@/lib/seo";
 
 export async function generateMetadata(): Promise<Metadata> {
   const t = await getTranslations();
-  return {
+  return buildMetadata({
     title: t("privacy_policy"),
     description: t("privacy_intro"),
-  };
+    path: "/privacy",
+  });
 }
 
 export const revalidate = false;

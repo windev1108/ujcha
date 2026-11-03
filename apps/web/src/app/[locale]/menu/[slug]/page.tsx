@@ -3,8 +3,7 @@ import { fetchProductBySlug } from '@/services/product/api'
 import { ProductDetailPageShell } from './components/ProductDetailPageShell'
 import { getDisplayName, getDisplayDescription } from '@/lib/product-name'
 
-const _rawSiteUrl = process.env.NEXT_PUBLIC_SITE_URL ?? "https://ujcha.vercel.app";
-const SITE_URL = _rawSiteUrl.startsWith("http") ? _rawSiteUrl : `https://${_rawSiteUrl}`;
+import { buildMetadata } from '@/lib/seo'
 
 export const revalidate = 300;
 
@@ -26,31 +25,18 @@ export async function generateMetadata({
       getDisplayDescription(product, locale) ||
       `${displayName} — ${price}. Đặt hàng tại UjCha, matcha & đồ uống thủ công chất lượng cao.`
 
-    return {
+    return buildMetadata({
       title: displayName,
       description,
-      openGraph: {
-        type: 'website',
-        url: `${SITE_URL}/menu/${slug}`,
-        title: `${displayName} | UjCha`,
-        description,
-        siteName: 'UjCha',
-        ...(image && {
-          images: [{ url: image, width: 800, height: 800, alt: displayName }],
-        }),
-      },
-      twitter: {
-        card: 'summary_large_image',
-        title: `${displayName} | UjCha`,
-        description,
-        ...(image && { images: [image] }),
-      },
-    }
+      path: `/menu/${slug}`,
+      images: image ? [{ url: image, width: 800, height: 800, alt: displayName }] : undefined,
+    })
   } catch {
-    return {
-      title: 'Sản phẩm | UjCha',
+    return buildMetadata({
+      title: 'Sản phẩm',
       description: 'Khám phá matcha & đồ uống thủ công tại UjCha.',
-    }
+      path: `/menu/${slug}`,
+    })
   }
 }
 
