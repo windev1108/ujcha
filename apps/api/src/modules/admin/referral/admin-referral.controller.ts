@@ -60,14 +60,14 @@ export class AdminReferralController {
 
   @Get('invitations')
   @ApiOperation({
-    summary: 'Ai mời ai — user có referredBy + thông tin referrer',
+    summary: 'Ai mời ai — user có người giới thiệu + thông tin người mời',
   })
   listInvitations(@Query() query: AdminReferralInvitationsQueryDto) {
     return this.adminReferralService.listInvitations(query);
   }
 
   @Get('stats/invite-counts')
-  @ApiOperation({ summary: 'Số lượt mời theo mã referrer (referredBy)' })
+  @ApiOperation({ summary: 'Số lượt mời theo từng người mời' })
   inviteCounts() {
     return this.adminReferralService.inviteCountsByReferrer();
   }

@@ -81,7 +81,8 @@ export class AuthController {
         deviceId: dto.deviceId,
         ipAddress: ip,
         userAgent: getUserAgent(req),
-        refCode: dto.refCode,
+        refPhone: dto.refPhone,
+        countryCode: dto.countryCode,
       },
     );
   }

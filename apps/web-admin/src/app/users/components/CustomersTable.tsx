@@ -81,9 +81,6 @@ export function CustomersTable({
                           <p className="font-semibold text-foreground">
                             {customer.name ?? "—"}
                           </p>
-                          <p className="font-mono text-xs text-foreground/45">
-                            {customer.referralCode}
-                          </p>
                         </div>
                       </div>
                     </Table.Cell>

@@ -2,7 +2,7 @@
 
 import { Link } from "@heroui/react";
 import { AnimatePresence, motion } from "motion/react";
-import { ArrowLeft, CheckCircle2, Eye, EyeOff, Lock, Phone } from "lucide-react";
+import { ArrowLeft, CheckCircle2, Eye, EyeOff, Lock } from "lucide-react";
 import { useState, useEffect, useRef } from "react";
 import { Logo } from "@/components/common/Logo";
 import { AuthSplitLayout } from "@/components/auth/AuthSplitLayout";
@@ -13,6 +13,8 @@ import { useSendOtpMutation, useResetPasswordMutation } from "@/services/auth/ho
 import { useTranslations } from "next-intl";
 import { getApiError, localizeError, RESEND_COOLDOWN_SECONDS } from "@/lib/auth-errors";
 import { useOtpCountdown } from "@/hooks/useOtpCountDown";
+import { PhoneInput, usePhoneCountry } from "@/components/auth/PhoneInput";
+import { formatPhone, phoneFromInput } from "@/lib/phone";
 
 function resolveApiError(e: unknown, t: (key: string) => string, fallback: string): string {
   const err = e as { response?: { data?: { message?: string; code?: string } }; message?: string };
@@ -56,6 +58,9 @@ function ForgotPasswordContent() {
   const { route } = useLocalizedHref();
   const [step, setStep] = useState<Step>("phone");
   const [phone, setPhone] = useState("");
+  const [country, setCountry] = usePhoneCountry();
+  const normalizedPhone = phoneFromInput(phone, country);
+  const phoneInvalid = phone.replace(/\D/g, "").length >= 9 && !normalizedPhone;
   const [otp, setOtp] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [confirmPwd, setConfirmPwd] = useState("");
@@ -75,7 +80,8 @@ function ForgotPasswordContent() {
     if (sendingRef.current) return false;
     sendingRef.current = true;
     try {
-      await sendOtp.mutateAsync(phone.trim());
+      if (!normalizedPhone) return false;
+      await sendOtp.mutateAsync({ phone: normalizedPhone, countryCode: country });
       countdown.start();
       return true;
     } catch (e) {
@@ -93,7 +99,7 @@ function ForgotPasswordContent() {
 
   const handleSendOtp = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!phone.trim()) return;
+    if (!normalizedPhone) return;
     if (await requestOtp()) setStep("otp");
   };
 
@@ -107,7 +113,8 @@ function ForgotPasswordContent() {
     e.preventDefault();
     if (!step2Valid) return;
     try {
-      await resetPassword.mutateAsync({ phone: phone.trim(), code: otp.replace(/\s/g, ""), newPassword });
+      if (!normalizedPhone) return;
+      await resetPassword.mutateAsync({ phone: normalizedPhone, countryCode: country, code: otp.replace(/\s/g, ""), newPassword });
       setStep("success");
     } catch {
       // error displayed via resetPassword.isError
@@ -147,13 +154,15 @@ function ForgotPasswordContent() {
 
             <div className="space-y-1.5">
               <label className="block text-xs font-semibold text-foreground/60">{t("phone_number")}</label>
-              <div className="relative">
-                <Phone className="pointer-events-none absolute left-3.5 top-1/2 size-4 -translate-y-1/2 text-foreground/35" aria-hidden />
-                <input type="tel" inputMode="tel" placeholder={t("phone_placeholder")} value={phone}
-                  onChange={(e) => setPhone(e.target.value)} autoFocus autoComplete="tel"
-                  className="h-11 w-full rounded-xl border-0 bg-black/[0.04] pl-10 pr-4 text-sm ring-1 ring-black/[0.08] transition placeholder:text-foreground/30 focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#1a3c34]/40"
-                />
-              </div>
+              <PhoneInput
+                value={phone}
+                onChange={setPhone}
+                country={country}
+                onCountryChange={setCountry}
+                invalid={phoneInvalid}
+                autoFocus
+              />
+              {phoneInvalid && <p role="alert" className="text-xs text-red-500">{t("error_phone_invalid")}</p>}
             </div>
 
             {sendOtpErrorText && (
@@ -162,7 +171,7 @@ function ForgotPasswordContent() {
               </div>
             )}
 
-            <button type="submit" disabled={!phone.trim() || sendOtp.isPending}
+            <button type="submit" disabled={!normalizedPhone || sendOtp.isPending}
               className="flex h-11 w-full items-center justify-center rounded-xl bg-[#1a3c34] text-sm font-semibold text-white transition hover:bg-[#2d4a43] active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50">
               {sendOtp.isPending ? (
                 <span className="flex items-center gap-2">
@@ -184,7 +193,7 @@ function ForgotPasswordContent() {
 
             <div className="rounded-xl bg-[#f3f4f6] px-4 py-3">
               <p className="text-[10px] font-semibold uppercase tracking-wider text-foreground/45">{t("otp_sent_to")}</p>
-              <p className="mt-0.5 font-semibold text-foreground">{phone}</p>
+              <p className="mt-0.5 font-semibold tabular-nums text-foreground">{formatPhone(normalizedPhone) || phone}</p>
             </div>
 
             <div className="space-y-2">

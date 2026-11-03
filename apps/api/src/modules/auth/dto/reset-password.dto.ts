@@ -1,14 +1,8 @@
 import { ApiProperty } from '@nestjs/swagger';
-import { IsString, Matches, MaxLength, MinLength } from 'class-validator';
+import { IsString, MaxLength, MinLength } from 'class-validator';
+import { UserPhoneFields } from './_phone-fields';
 
-export class ResetPasswordDto {
-  @ApiProperty({ example: '0901234567' })
-  @IsString()
-  @MinLength(9)
-  @MaxLength(16)
-  @Matches(/^\+?[0-9]{9,15}$/)
-  phone!: string;
-
+export class ResetPasswordDto extends UserPhoneFields {
   @ApiProperty({ example: '123456', description: 'Mã OTP 6 chữ số' })
   @IsString()
   @MinLength(6)

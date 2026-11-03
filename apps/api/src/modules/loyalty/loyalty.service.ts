@@ -5,6 +5,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { PointPolicyService } from '../point/point-policy.service';
 import { PointService } from '../point/point.service';
 import { NotificationService } from '../notification/notification.service';
+import { phoneContainsFilters } from '../../helper/phone';
 
 @Injectable()
 export class LoyaltyService {
@@ -148,7 +149,7 @@ export class LoyaltyService {
       where: {
         OR: [
           { name: { contains: qx, mode: 'insensitive' } },
-          { phone: { contains: qx, mode: 'insensitive' } },
+          ...phoneContainsFilters(qx),
           { email: { contains: qx, mode: 'insensitive' } },
         ],
       },

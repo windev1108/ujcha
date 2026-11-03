@@ -6,7 +6,6 @@ export interface AuthUser {
   email: string | null
   phone: string | null
   avatar: string | null
-  referralCode: string | null
   googleId: string | null
   emailMarketingEnabled: boolean
   pointBalance?: number
@@ -283,7 +282,6 @@ export interface UserProfileData {
   email: string | null
   phone: string | null
   avatar: string | null
-  referralCode: string | null
   pointBalance: number
   emailMarketingEnabled: boolean
   lastAvatarUploadAt: string | null

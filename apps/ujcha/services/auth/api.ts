@@ -11,7 +11,7 @@ export async function postRegister(payload: {
   password: string
   code: string
   deviceId: string
-  refCode?: string
+  refPhone?: string
 }): Promise<AuthTokensResponse> {
   const res = await api.post<AuthTokensResponse>('/auth/register', payload)
   return res.data
@@ -37,7 +37,7 @@ export async function postResetPassword(payload: {
 export async function postGoogleAuth(payload: {
   idToken: string
   deviceId: string
-  refCode?: string
+  refPhone?: string
 }): Promise<AuthTokensResponse> {
   const res = await api.post<AuthTokensResponse>('/auth/google', payload)
   return res.data

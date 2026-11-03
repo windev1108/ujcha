@@ -16,14 +16,8 @@ import { useProfileQuery, useUpdateProfileMutation, useUploadAvatarMutation, use
 import { env } from "@/config/env";
 import { ChangePasswordDialog } from "@/components/common/ChangePasswordDialog";
 import { DeviceSessionsSheet } from "./DeviceSessionsSheet";
+import { formatRefPhone, refParamFromPhone } from "@/lib/phone";
 
-function formatPhone(phone: string | null | undefined, notUpdated: string): string {
-  if (!phone?.trim()) return notUpdated;
-  const d = phone.replace(/\D/g, "");
-  if (d.startsWith("84")) return `+84 ${d.slice(2, 4)} ${d.slice(4, 7)} ${d.slice(7)}`;
-  if (phone.startsWith("0")) return `+84 ${phone.slice(1, 3)} ${phone.slice(3, 6)} ${phone.slice(6)}`;
-  return phone;
-}
 
 function CopyButton({ text, label }: { text: string; label?: string }) {
   const t = useTranslations();
@@ -107,7 +101,7 @@ export function ProfilePageShell() {
   const email = displayUser?.email ?? null;
   const phone = displayUser?.phone ?? null;
   const avatarUrl = displayUser?.avatar ?? null;
-  const referralCode = displayUser?.referralCode ?? "";
+  const referralPhone = formatRefPhone(phone);
   const pointBalance = profile?.pointBalance ?? 0;
   const lockedPoints = profile?.lockedPoints ?? 0;
   const availablePoints = Math.max(0, pointBalance - lockedPoints);
@@ -129,8 +123,8 @@ export function ProfilePageShell() {
   const [devicesOpen, setDevicesOpen] = useState(false);
   const [referralUrl, setReferralUrl] = useState("");
   useEffect(() => {
-    if (referralCode) setReferralUrl(`${window.location.origin}/register?ref=${referralCode}`);
-  }, [referralCode]);
+    if (phone) setReferralUrl(`${window.location.origin}/register?ref=${refParamFromPhone(phone)}`);
+  }, [phone]);
 
   useEffect(() => {
     return () => {
@@ -422,7 +416,7 @@ export function ProfilePageShell() {
                     {t("phone_number")}
                   </p>
                   <p className="text-sm font-medium text-foreground">
-                    {phone ? formatPhone(phone, t("not_updated")) : (
+                    {phone ? formatRefPhone(phone) : (
                       <span className="text-muted">{t("not_updated")}</span>
                     )}
                   </p>
@@ -602,7 +596,7 @@ export function ProfilePageShell() {
           </div>
 
           {/* Referral code card */}
-          {referralCode && (
+          {referralPhone && (
             <div className="rounded-3xl border border-black/[0.06] bg-white">
               <div className="flex items-center gap-2.5 px-5 py-4">
                 <div className="flex size-10 shrink-0 items-center justify-center rounded-full bg-kun-primary/10">
@@ -619,11 +613,11 @@ export function ProfilePageShell() {
                     <p className="text-[10px] font-medium uppercase tracking-wider text-muted">
                       {t("your_code")}
                     </p>
-                    <p className="mt-0.5 font-mono text-base font-bold tracking-widest text-kun-primary">
-                      {referralCode}
+                    <p className="mt-0.5 text-base font-bold tabular-nums tracking-wide text-kun-primary">
+                      {referralPhone}
                     </p>
                   </div>
-                  <CopyButton text={referralCode} />
+                  <CopyButton text={referralPhone} />
                 </div>
                 {referralUrl && (
                   <div className="flex items-center justify-between rounded-2xl bg-surface-soft px-3.5 py-3">

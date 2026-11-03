@@ -264,7 +264,7 @@ export class AdminOverviewService {
 
   private countReferralSignups(from: Date, to: Date) {
     return this.prisma.user.count({
-      where: { referredBy: { not: null }, createdAt: { gte: from, lte: to } },
+      where: { referredById: { not: null }, createdAt: { gte: from, lte: to } },
     });
   }
 

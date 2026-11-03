@@ -1,14 +1,8 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { IsOptional, IsString, Matches, MaxLength, MinLength } from 'class-validator';
+import { IsOptional, IsString, MaxLength, MinLength } from 'class-validator';
+import { UserPhoneFields } from './_phone-fields';
 
-export class VerifyOtpDto {
-  @ApiProperty({ example: '84901234567' })
-  @IsString()
-  @MinLength(9)
-  @MaxLength(16)
-  @Matches(/^\+?[0-9]{9,15}$/)
-  phone!: string;
-
+export class VerifyOtpDto extends UserPhoneFields {
   @ApiProperty({ example: '123456', description: 'Mã OTP' })
   @IsString()
   @MinLength(4)
@@ -21,9 +15,9 @@ export class VerifyOtpDto {
   @MaxLength(256)
   deviceId!: string;
 
-  @ApiPropertyOptional({ description: 'Mã referral của người giới thiệu' })
+  @ApiPropertyOptional({ example: '84912345678', description: 'SĐT người giới thiệu (từ link ?ref=)' })
   @IsOptional()
   @IsString()
-  @MaxLength(32)
-  refCode?: string;
+  @MaxLength(20)
+  refPhone?: string;
 }

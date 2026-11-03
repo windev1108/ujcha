@@ -5,7 +5,6 @@ export type AuthUser = {
   email: string | null;
   phone: string | null;
   avatar: string | null;
-  referralCode: string;
   googleId: string | null;
   emailMarketingEnabled: boolean;
 };

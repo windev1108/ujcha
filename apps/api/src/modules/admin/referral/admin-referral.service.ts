@@ -14,15 +14,14 @@ import type { AdminReferralInvitationsQueryDto } from './dto/admin-referral-invi
 import type { AdminReferralRewardsQueryDto } from './dto/admin-referral-rewards-query.dto';
 import type { AdminReferralUsersQueryDto } from './dto/admin-referral-users-query.dto';
 import type { UpdateReferralProgramDto } from './dto/update-referral-program.dto';
+import { phoneContainsFilters } from '../../../helper/phone';
 
 const inviteeSelect = {
   id: true,
   name: true,
   phone: true,
   email: true,
-  referredBy: true,
-  referralCode: true,
-  registrationIp: true,
+  referredById: true,  registrationIp: true,
   registrationDeviceId: true,
   createdAt: true,
 } as const;
@@ -30,9 +29,7 @@ const inviteeSelect = {
 const referrerSelect = {
   id: true,
   name: true,
-  phone: true,
-  referralCode: true,
-} as const;
+  phone: true,} as const;
 
 function startOfUtcDay(d: Date): Date {
   const x = new Date(d);
@@ -70,14 +67,14 @@ function pctChange(cur: number, prev: number): number | null {
 export class AdminReferralService {
   constructor(private readonly prisma: PrismaService) {}
 
-  /** Ai mời ai: mỗi dòng = 1 user có referredBy, kèm thông tin referrer. */
+  /** Ai mời ai: mỗi dòng = 1 user có referredById, kèm thông tin referrer. */
   async listInvitations(query: AdminReferralInvitationsQueryDto) {
     const take = query.limit ?? 50;
     const skip = query.skip ?? 0;
 
     return this.prisma.user.findMany({
       where: {
-        referredBy: query.referrerCode ? query.referrerCode : { not: null },
+        referredById: query.referrerId ? query.referrerId : { not: null },
       },
       select: {
         ...inviteeSelect,
@@ -89,15 +86,15 @@ export class AdminReferralService {
     });
   }
 
-  /** Số lượng người được mời theo mã referrer (referredBy). */
+  /** Số lượng người được mời theo từng người mời (referredById). */
   async inviteCountsByReferrer() {
     const rows = await this.prisma.user.groupBy({
-      by: ['referredBy'],
-      where: { referredBy: { not: null } },
+      by: ['referredById'],
+      where: { referredById: { not: null } },
       _count: { _all: true },
     });
     return rows.map((r) => ({
-      referrerReferralCode: r.referredBy,
+      referrerId: r.referredById,
       inviteCount: r._count._all,
     }));
   }
@@ -119,7 +116,7 @@ export class AdminReferralService {
         skip,
         include: {
           beneficiary: {
-            select: { id: true, name: true, referralCode: true, phone: true },
+            select: { id: true, name: true, phone: true },
           },
           referredUser: {
             select: { id: true, name: true, phone: true },
@@ -145,7 +142,7 @@ export class AdminReferralService {
       where: { id },
       include: {
         beneficiary: {
-          select: { id: true, name: true, referralCode: true, phone: true },
+          select: { id: true, name: true, phone: true },
         },
         referredUser: { select: { id: true, name: true, phone: true } },
         order: true,
@@ -175,7 +172,7 @@ export class AdminReferralService {
       Date.UTC(y, m - 1, dayOfMonth, 23, 59, 59, 999),
     );
 
-    const referredBase = { referredBy: { not: null } } as const;
+    const referredBase = { referredById: { not: null } } as const;
 
     const growthDayPromises = Array.from({ length: 30 }, (_, i) => {
       const dayStart = addUtcDays(todayStart, -29 + i);
@@ -226,7 +223,7 @@ export class AdminReferralService {
       this.prisma.order.count({
         where: {
           paymentStatus: PaymentStatus.paid,
-          user: { referredBy: { not: null } },
+          user: { referredById: { not: null } },
         },
       }),
       this.prisma.user.count({ where: referredBase }),
@@ -255,9 +252,7 @@ export class AdminReferralService {
         take: 5,
         select: {
           id: true,
-          name: true,
-          referralCode: true,
-          addresses: {
+          name: true,          addresses: {
             take: 1,
             orderBy: { isDefault: 'desc' },
             select: { fullAddress: true },
@@ -352,8 +347,7 @@ export class AdminReferralService {
           OR: [
             { name: { contains: q, mode: 'insensitive' } },
             { email: { contains: q, mode: 'insensitive' } },
-            { phone: { contains: q } },
-            { referralCode: { contains: q, mode: 'insensitive' } },
+            ...phoneContainsFilters(q),
           ],
         }
       : {};
@@ -369,9 +363,7 @@ export class AdminReferralService {
           name: true,
           email: true,
           phone: true,
-          avatar: true,
-          referralCode: true,
-          phoneVerifiedAt: true,
+          avatar: true,          phoneVerifiedAt: true,
           pointBalance: true,
           createdAt: true,
           _count: { select: { referrals: true } },

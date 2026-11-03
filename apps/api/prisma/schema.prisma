@@ -9,7 +9,8 @@ datasource db {
   directUrl = env("DIRECT_URL")
 }
 
-/// `phone`, `email`, `googleId`, `referralCode`: `@unique` → PostgreSQL tạo index phục vụ lookup (đủ cho truy vấn theo SĐT/email).
+/// `phone`, `email`, `googleId`: `@unique` → PostgreSQL tạo index phục vụ lookup.
+/// `phone`: tài khoản mới lưu E.164 (`+84969782408`); tài khoản cũ giữ nguyên dạng đã đăng ký (0… / 84…) — tra cứu qua UserService.findByPhone.
 model User {
   id                         String                   @id @default(uuid()) @db.Uuid
   phone                      String?                  @unique
@@ -17,10 +18,9 @@ model User {
   name                       String
   avatar                     String?
   googleId                   String?                  @unique
-  referralCode               String                   @unique
-  /// Mã giới thiệu của người giới thiệu (quan hệ tới `User.referralCode`)
-  referredBy                 String?
-  referrer                   User?                    @relation("Referrals", fields: [referredBy], references: [referralCode])
+  /// Người giới thiệu — khách nhập/được mời bằng SĐT của người đó, lưu theo id.
+  referredById               String?                  @db.Uuid
+  referrer                   User?                    @relation("Referrals", fields: [referredById], references: [id], onDelete: SetNull)
   referrals                  User[]                   @relation("Referrals")
   /// Phần thưởng giới thiệu nhận về (người được hưởng = referrer).
   referralRewardsBeneficiary ReferralReward[]         @relation("ReferralRewardBeneficiary")
@@ -59,7 +59,7 @@ model User {
   updatedAt DateTime @updatedAt
 
   @@index([registrationIp])
-  @@index([referredBy])
+  @@index([referredById])
   @@index([registrationDeviceId])
 }
 

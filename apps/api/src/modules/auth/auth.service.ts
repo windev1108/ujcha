@@ -19,6 +19,7 @@ import { UserService } from '../user/user.service';
 import { PointService } from '../point/point.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { RedisService } from '../redis/redis.service';
+import { normalizePhone } from '../../helper/phone';
 
 export type AuthTokens = {
   accessToken: string;
@@ -33,7 +34,9 @@ export type SessionContext = {
   deviceId: string;
   ipAddress: string;
   userAgent?: string;
-  refCode?: string;
+  /** SĐT người giới thiệu (thô, từ link ?ref=) — chuẩn hoá theo cùng countryCode. */
+  refPhone?: string;
+  countryCode?: string;
 };
 
 const BCRYPT_ROUNDS = 10;
@@ -114,17 +117,15 @@ export class AuthService {
     await this.otpService.verifyOtp(phone, code);
 
     const passwordHash = await bcrypt.hash(password, BCRYPT_ROUNDS);
-    const referralCode = await this.userService.generateUniqueReferralCode();
-    const referredBy = ctx.refCode
-      ? await this.resolveRefCode(ctx.refCode)
+    const referredById = ctx.refPhone
+      ? await this.resolveReferrer(ctx.refPhone, phone, ctx.countryCode)
       : undefined;
 
     const user = await this.userService.createUser({
       phone,
       name,
       password: passwordHash,
-      referralCode,
-      referredBy,
+      referredById,
       registrationIp: ctx.ipAddress,
       registrationDeviceId: ctx.deviceId,
       phoneVerifiedAt: new Date(),
@@ -310,11 +311,17 @@ export class AuthService {
     await this.sessionService.revokeSession(userId, sessionId);
   }
 
-  private async resolveRefCode(refCode: string): Promise<string | undefined> {
-    const referrer = await this.userService.findByReferralCode(
-      refCode.toUpperCase(),
-    );
-    return referrer ? refCode.toUpperCase() : undefined;
+  /** Người giới thiệu = tài khoản sở hữu SĐT trong link mời; tự mời chính mình thì bỏ qua. */
+  private async resolveReferrer(
+    refPhone: string,
+    ownPhone: string,
+    countryCode?: string,
+  ): Promise<string | undefined> {
+    const normalized =
+      normalizePhone(refPhone, countryCode) ?? normalizePhone(refPhone);
+    if (!normalized || normalized === ownPhone) return undefined;
+    const referrer = await this.userService.findByPhone(normalized);
+    return referrer?.id;
   }
 
   private async issueTokensAndSession(

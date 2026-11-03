@@ -73,7 +73,7 @@ export class AdminMetricsService {
         }),
         this.prisma.user.count({
           where: {
-            referredBy: { not: null },
+            referredById: { not: null },
             createdAt: { gte: from, lte: to },
           },
         }),
@@ -220,7 +220,7 @@ export class AdminMetricsService {
       SELECT date_trunc($1::text, u."createdAt") AS period,
              COUNT(*)::bigint AS referrals
       FROM "User" u
-      WHERE u."referredBy" IS NOT NULL
+      WHERE u."referredById" IS NOT NULL
         AND u."createdAt" >= $2
         AND u."createdAt" <= $3
       GROUP BY 1

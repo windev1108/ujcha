@@ -86,12 +86,25 @@ export interface LeaderboardEntry {
   rank: number;
   name: string;
   avatar: string | null;
-  referralCode: string;
   successfulReferrals: number;
   tier: MilestoneTierId | null;
 }
 
 export async function fetchLeaderboard(): Promise<LeaderboardEntry[]> {
   const { data } = await api.get<LeaderboardEntry[]>('/referral/leaderboard');
+  return data;
+}
+
+export interface ReferrerLookup {
+  valid: boolean;
+  found: boolean;
+  /** Tên đã che bớt, ví dụ "Nguyễn V. An". */
+  name?: string;
+  phone?: string;
+}
+
+/** Kiểm tra SĐT người giới thiệu khi đăng ký (public, server giới hạn theo IP). */
+export async function lookupReferrer(phone: string): Promise<ReferrerLookup> {
+  const { data } = await api.get<ReferrerLookup>('/referral/lookup', { params: { phone } });
   return data;
 }

@@ -35,6 +35,7 @@ import { useTranslations } from "next-intl";
 import { Link } from "@/i18n/navigation";
 import { useAuthStore } from "@/store/auth-store";
 import { useProfileQuery } from "@/services/profile/hooks";
+import { formatRefPhone, refParamFromPhone } from "@/lib/phone";
 import {
   useReferralStatsQuery,
   useReferralInvitationsQuery,
@@ -374,14 +375,13 @@ function InvitationsSection() {
   );
 }
 
-function CodeBox({ code }: { code: string }) {
+/** "Mã" giới thiệu chính là SĐT của người dùng; link mời mang SĐT dạng chữ số. */
+function CodeBox({ phone }: { phone: string }) {
   const t = useTranslations();
   const [copied, setCopied] = useState<"code" | "link" | null>(null);
+  const code = formatRefPhone(phone);
 
-  const shareUrl =
-    typeof window !== "undefined"
-      ? `${window.location.origin}/register?ref=${code}`
-      : `https://kunrituals.com/register?ref=${code}`;
+  const shareUrl = `${typeof window !== "undefined" ? window.location.origin : "https://ujcha.vn"}/register?ref=${refParamFromPhone(phone)}`;
 
   function copy(type: "code" | "link") {
     navigator.clipboard.writeText(type === "code" ? code : shareUrl).catch(() => null);
@@ -407,7 +407,7 @@ function CodeBox({ code }: { code: string }) {
         <div className="absolute inset-x-0 top-0 h-[2px] bg-gradient-to-r from-transparent via-kun-primary/50 to-transparent" />
         <p className="text-[10px] font-semibold uppercase tracking-[0.2em] text-muted">{t("your_code")}</p>
         <div className="mt-2 flex flex-wrap items-center gap-3">
-          <p className="font-mono text-[22px] font-black tracking-[0.18em] text-foreground uppercase leading-none sm:text-[30px] sm:tracking-[0.22em]">
+          <p className="text-[22px] font-black tabular-nums tracking-[0.04em] text-foreground leading-none sm:text-[30px]">
             {code}
           </p>
           <motion.button
@@ -807,7 +807,7 @@ export function ReferralPageShell() {
                 <div className="mt-4 flex justify-center py-6"><Loader2 className="size-6 animate-spin text-kun-primary" /></div>
               ) : profile ? (
                 <div className="mt-3">
-                  <CodeBox code={profile.referralCode} />
+                  {profile.phone ? <CodeBox phone={profile.phone} /> : <p className="text-sm text-muted">{t("ref_phone_missing")}</p>}
                   <p className="mt-2 text-[11px] text-muted">{t("code_usage_note")}</p>
                 </div>
               ) : null}

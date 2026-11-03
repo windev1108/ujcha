@@ -795,9 +795,7 @@ export type AdminReferralUserRow = {
   name: string;
   email: string | null;
   phone: string | null;
-  avatar: string | null;
-  referralCode: string;
-  phoneVerifiedAt: string | null;
+  avatar: string | null;  phoneVerifiedAt: string | null;
   pointBalance: number;
   createdAt: string;
   _count: { referrals: number };
@@ -859,9 +857,7 @@ export type AdminReferralRewardRow = {
   createdAt: string;
   beneficiary: {
     id: string;
-    name: string;
-    referralCode: string;
-    phone: string | null;
+    name: string;    phone: string | null;
   };
   referredUser: { id: string; name: string; phone: string | null };
   order: {
@@ -971,9 +967,7 @@ export type CustomerRow = {
   phone: string | null;
   email: string | null;
   avatar: string | null;
-  pointBalance: number;
-  referralCode: string;
-  createdAt: string;
+  pointBalance: number;  createdAt: string;
   suspiciousAt: string | null;
 };
 

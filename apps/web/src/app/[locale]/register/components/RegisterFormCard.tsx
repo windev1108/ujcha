@@ -2,7 +2,7 @@
 
 import { Link } from "@heroui/react";
 import { AnimatePresence, motion } from "motion/react";
-import { ArrowLeft, CheckCircle2, Eye, EyeOff, Gift, Lock, Phone, Tag, UserRound } from "lucide-react";
+import { ArrowLeft, CheckCircle2, Eye, EyeOff, Gift, Loader2, Lock, UserRound } from "lucide-react";
 import { useState, useEffect, Suspense, useCallback, useRef } from "react";
 import { useSearchParams } from "next/navigation";
 import { Logo } from "@/components/common/Logo";
@@ -11,69 +11,120 @@ import { PasswordStrengthMeter } from "@/components/auth/PasswordStrengthMeter";
 import { OtpBoxInput } from "@/components/auth/OtpBoxInput";
 import { useLocalizedHref } from "@/i18n/use-localized-href";
 import { useSendOtpMutation, useRegisterMutation } from "@/services/auth/hooks";
-import { REF_CODE_KEY } from "@/components/common/RefCodeCapture";
+import { getStoredRefPhone, setStoredRefPhone } from "@/components/common/RefCodeCapture";
+import { PhoneInput, usePhoneCountry } from "@/components/auth/PhoneInput";
+import { type CountryCode, formatPhone, maskPhone, normalizePhone, phoneFromInput } from "@/lib/phone";
 import { useTranslations } from "next-intl";
 import { useOtpCountdown } from "@/hooks/useOtpCountDown";
+import { useReferrerLookupQuery } from "@/services/referral/hooks";
+import { parseApiError } from "@/lib/api-error";
 
 
-function isValidPhone(phone: string): boolean {
-  const digits = phone.replace(/\D/g, "");
-  return digits.length >= 9 && digits.length <= 11;
-}
-
-function RefCodeRow() {
+/** Người giới thiệu = SĐT trong link mời (?ref=), hoặc khách tự nhập SĐT người đã mời mình. */
+function RefPhoneRow({ country }: { country: CountryCode }) {
   const t = useTranslations();
   const searchParams = useSearchParams();
-  const [refCode, setRefCode] = useState("");
+  const [fromLink, setFromLink] = useState<string | null>(null);
+  const [manual, setManual] = useState("");
   const [show, setShow] = useState(false);
 
   useEffect(() => {
-    const code = searchParams.get("ref") ?? sessionStorage.getItem(REF_CODE_KEY) ?? "";
-    if (code) {
-      setRefCode(code.toUpperCase());
-      sessionStorage.setItem(REF_CODE_KEY, code.toUpperCase());
-    }
-  }, [searchParams]);
+    const raw = searchParams.get("ref") ?? getStoredRefPhone() ?? "";
+    const normalized = raw ? normalizePhone(raw, country) : null;
+    // sessionStorage chỉ đọc được ở client → đồng bộ sau mount.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    if (normalized) setFromLink(normalized);
+  }, [searchParams, country]);
 
-  const handleChange = (val: string) => {
-    const upper = val.toUpperCase();
-    setRefCode(upper);
-    if (upper) sessionStorage.setItem(REF_CODE_KEY, upper);
-    else sessionStorage.removeItem(REF_CODE_KEY);
-  };
+  // Không chọn mã quốc gia: 0912…, 84912…, +84… đều hiểu được (số không có + coi là VN).
+  const manualNormalized = manual.trim() ? normalizePhone(manual) : null;
+  const manualInvalid = manual.replace(/D/g, "").length >= 9 && !manualNormalized;
 
-  if (refCode && !show) {
+  const candidate = show ? manualNormalized : fromLink;
+  const lookup = useReferrerLookupQuery(candidate);
+  const found = !lookup.isPending && lookup.data?.found ? lookup.data : null;
+  const notFound = !lookup.isPending && lookup.data && !lookup.data.found;
+  const rateLimited = !lookup.isPending && parseApiError(lookup.error).code === "REFERRAL_LOOKUP_RATE_LIMITED";
+
+  // Chỉ gửi người giới thiệu khi SĐT khớp đúng 1 tài khoản đã xác minh ở trên.
+  useEffect(() => {
+    setStoredRefPhone(found?.phone ?? null);
+  }, [found?.phone]);
+
+  const status = !candidate ? null : lookup.isPending ? (
+    <p className="flex items-center gap-1.5 text-xs text-foreground/45">
+      <Loader2 className="size-3.5 animate-spin" /> {t("ref_lookup_checking")}
+    </p>
+  ) : found ? (
+    <p className="flex items-center gap-1.5 text-xs font-medium text-green-700">
+      <CheckCircle2 className="size-3.5" /> {t("ref_lookup_found", { name: found.name ?? "" })}
+    </p>
+  ) : rateLimited ? (
+    <p className="text-xs text-amber-700">{t("ref_lookup_rate_limited")}</p>
+  ) : notFound ? (
+    <p className="text-xs text-red-500">{t("ref_lookup_not_found")}</p>
+  ) : null;
+
+  const reset = () => { setShow(true); setFromLink(null); setManual(""); };
+
+  // Link mời và số tự nhập (khi đã xác minh) dùng CHUNG một thẻ hiển thị.
+  const chipPhone = show ? found?.phone ?? null : fromLink;
+  if (chipPhone) {
     return (
-      <div className="flex items-center gap-2.5 rounded-xl bg-[#1a3c34]/6 px-3.5 py-2.5">
-        <Gift className="size-4 shrink-0 text-[#1a3c34]" />
-        <div className="min-w-0 flex-1">
-          <p className="text-[10px] font-semibold uppercase tracking-wider text-[#1a3c34]/70">{t("ref_code_label")}</p>
-          <p className="truncate font-mono text-sm font-bold text-[#1a3c34]">{refCode}</p>
+      <div className="space-y-1.5">
+        <div className="flex items-center gap-2.5 rounded-xl bg-[#1a3c34]/6 px-3.5 py-2.5 ring-1 ring-[#1a3c34]/10">
+          <Gift className="size-4 shrink-0 text-[#1a3c34]" />
+          <div className="min-w-0 flex-1">
+            <p className="text-[10px] font-semibold uppercase tracking-wider text-[#1a3c34]/70">{t("ref_phone_label")}</p>
+            <p className="flex min-w-0 items-center gap-1.5 text-sm font-bold text-[#1a3c34]">
+              {found && <CheckCircle2 className="size-3.5 shrink-0 text-green-600" aria-hidden />}
+              <span className="truncate">
+                {found?.name ? `${found.name} · ` : ""}
+                <span className="tabular-nums">{maskPhone(chipPhone)}</span>
+              </span>
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={reset}
+            className="shrink-0 text-xs text-foreground/40 transition hover:text-foreground/60"
+          >
+            {t("change")}
+          </button>
         </div>
-        <button type="button" onClick={() => setShow(true)}
-          className="shrink-0 text-xs text-foreground/40 transition hover:text-foreground/60">
-          {t("change")}
-        </button>
+        {!found && status}
       </div>
     );
   }
 
   if (show) {
     return (
-      <div className="relative">
-        <Tag className="pointer-events-none absolute left-3.5 top-1/2 size-4 -translate-y-1/2 text-foreground/35" aria-hidden />
-        <input
-          placeholder={t("ref_code_optional")}
-          value={refCode}
-          onChange={(e) => handleChange(e.target.value)}
-          className="h-11 w-full rounded-xl border-0 bg-black/[0.04] pl-10 pr-10 text-sm ring-1 ring-black/[0.08] transition placeholder:text-foreground/30 focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#1a3c34]/40"
-          maxLength={32}
-          autoFocus
-        />
-        <button type="button" onClick={() => setShow(false)}
-          className="absolute right-3.5 top-1/2 -translate-y-1/2 text-xs text-foreground/40 hover:text-foreground/60">
-          {t("hide")}
-        </button>
+      <div className="space-y-1.5">
+        <div className="flex items-center justify-between">
+          <label className="block text-xs font-semibold text-foreground/60">{t("ref_phone_optional")}</label>
+          <button
+            type="button"
+            onClick={() => { setShow(false); setManual(""); }}
+            className="text-xs text-foreground/40 hover:text-foreground/60"
+          >
+            {t("hide")}
+          </button>
+        </div>
+        <div className="relative">
+          <Gift className="pointer-events-none absolute left-3.5 top-1/2 size-4 -translate-y-1/2 text-foreground/35" aria-hidden />
+          <input
+            type="tel"
+            inputMode="tel"
+            value={manual}
+            onChange={(e) => setManual(e.target.value)}
+            placeholder={t("ref_phone_optional")}
+            aria-invalid={manualInvalid || !!notFound}
+            maxLength={20}
+            autoFocus
+            className={`h-11 w-full rounded-xl border-0 bg-black/[0.04] pl-10 pr-4 text-sm ring-1 transition placeholder:text-foreground/30 focus:bg-white focus:outline-none focus:ring-2 ${manualInvalid || notFound ? "ring-red-300 focus:ring-red-400" : found ? "ring-green-300 focus:ring-green-400" : "ring-black/[0.08] focus:ring-[#1a3c34]/40"}`}
+          />
+        </div>
+        {manualInvalid ? <p className="text-xs text-red-500">{t("error_phone_invalid")}</p> : status}
       </div>
     );
   }
@@ -81,8 +132,8 @@ function RefCodeRow() {
   return (
     <button type="button" onClick={() => setShow(true)}
       className="flex items-center gap-1.5 text-xs text-foreground/40 transition hover:text-[#1a3c34]">
-      <Tag className="size-3.5" />
-      {t("have_ref_code")}
+      <Gift className="size-3.5" />
+      {t("have_ref_phone")}
     </button>
   );
 }
@@ -159,6 +210,8 @@ function RegisterContent() {
   const [step, setStep] = useState<Step>("info");
   const [name, setName] = useState("");
   const [phone, setPhone] = useState("");
+  const [country, setCountry] = usePhoneCountry();
+  const normalizedPhone = phoneFromInput(phone, country);
   const [password, setPassword] = useState("");
   const [confirmPwd, setConfirmPwd] = useState("");
   const [showPwd, setShowPwd] = useState(false);
@@ -180,7 +233,7 @@ function RegisterContent() {
   const phoneEmpty = !phone.trim();
   const passwordEmpty = password.length === 0;
   const pwdMismatch = confirmPwd.length > 0 && password !== confirmPwd;
-  const step1Valid = !nameEmpty && name.trim().length >= 2 && isValidPhone(phone) && !passwordEmpty && password.length >= 6 && !pwdMismatch;
+  const step1Valid = !nameEmpty && name.trim().length >= 2 && !!normalizedPhone &&!passwordEmpty && password.length >= 6 && !pwdMismatch;
 
   const nameError =
     (submitted && nameEmpty) ? t("error_name_required") :
@@ -188,7 +241,7 @@ function RegisterContent() {
         null;
   const phoneError =
     (submitted && phoneEmpty) ? t("error_phone_required") :
-      ((submitted || touched.phone) && !phoneEmpty && !isValidPhone(phone)) ? t("error_phone_invalid") :
+      ((submitted || touched.phone) && !phoneEmpty && !normalizedPhone) ? t("error_phone_invalid") :
         null;
   const passwordError =
     (submitted && passwordEmpty) ? t("error_password_required") :
@@ -199,7 +252,8 @@ function RegisterContent() {
     if (sendingRef.current) return false;
     sendingRef.current = true;
     try {
-      await sendOtp.mutateAsync(phone.trim());
+      if (!normalizedPhone) return false;
+      await sendOtp.mutateAsync({ phone: normalizedPhone, countryCode: country });
       countdown.start();
       return true;
     } catch (e) {
@@ -232,7 +286,8 @@ function RegisterContent() {
   const handleRegister = (e: React.FormEvent) => {
     e.preventDefault();
     if (otp.replace(/\s/g, "").length < 6) return;
-    register.mutate({ phone: phone.trim(), name: name.trim(), password, code: otp.replace(/\s/g, "") });
+    if (!normalizedPhone) return;
+    register.mutate({ phone: normalizedPhone, countryCode: country, name: name.trim(), password, code: otp.replace(/\s/g, "") });
   };
 
   return (
@@ -263,16 +318,14 @@ function RegisterContent() {
             {/* Phone */}
             <div className="space-y-1.5">
               <label className="block text-xs font-semibold text-foreground/60">{t("phone_number")}</label>
-              <div className="relative">
-                <Phone className={`pointer-events-none absolute left-3.5 top-1/2 size-4 -translate-y-1/2 transition-colors ${phoneError ? "text-red-400" : "text-foreground/35"}`} aria-hidden />
-                <input type="tel" inputMode="tel" placeholder={t('phone_placeholder')} value={phone}
-                  onChange={(e) => setPhone(e.target.value)}
-                  onBlur={() => touch("phone")}
-                  autoComplete="tel"
-                  aria-invalid={!!phoneError}
-                  className={`h-11 w-full rounded-xl border-0 bg-black/[0.04] pl-10 pr-4 text-sm ring-1 transition placeholder:text-foreground/30 focus:bg-white focus:outline-none focus:ring-2 ${phoneError ? "ring-red-300 focus:ring-red-400" : "ring-black/[0.08] focus:ring-[#1a3c34]/40"}`}
-                />
-              </div>
+              <PhoneInput
+                value={phone}
+                onChange={setPhone}
+                country={country}
+                onCountryChange={setCountry}
+                onBlur={() => touch("phone")}
+                invalid={!!phoneError}
+              />
               {phoneError && <p role="alert" className="text-xs text-red-500">{phoneError}</p>}
             </div>
 
@@ -311,7 +364,7 @@ function RegisterContent() {
             </div>
 
             {/* Ref code */}
-            <Suspense fallback={null}><RefCodeRow /></Suspense>
+            <Suspense fallback={null}><RefPhoneRow country={country} /></Suspense>
 
             {sendOtpErrorText && (
               <div role="alert" className="rounded-xl border border-red-100 bg-red-50 px-3.5 py-2.5 text-xs text-red-700">
@@ -356,7 +409,7 @@ function RegisterContent() {
 
             <div className="rounded-xl bg-[#f3f4f6] px-4 py-3">
               <p className="text-[10px] font-semibold uppercase tracking-wider text-foreground/45">{t("otp_sent_to")}</p>
-              <p className="mt-0.5 font-semibold text-foreground">{phone}</p>
+              <p className="mt-0.5 font-semibold tabular-nums text-foreground">{formatPhone(normalizedPhone) || phone}</p>
             </div>
 
             <div className="space-y-3">

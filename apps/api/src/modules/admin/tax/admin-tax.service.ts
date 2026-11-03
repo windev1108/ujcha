@@ -12,6 +12,7 @@ import type {
   TaxReportQueryDto,
   TaxTransactionQueryDto,
 } from './dto/tax-query.dto';
+import { phoneContainsFilters } from '../../../helper/phone';
 
 const VN_TZ = '+07:00';
 function vnStartOfDay(d: string): Date { return new Date(`${d}T00:00:00${VN_TZ}`); }
@@ -153,7 +154,7 @@ export class AdminTaxService {
         OR: [
           { paymentCode: { contains: qx, mode: 'insensitive' } },
           { user: { name: { contains: qx, mode: 'insensitive' } } },
-          { user: { phone: { contains: qx, mode: 'insensitive' } } },
+          ...phoneContainsFilters(qx).map((f) => ({ user: f })),
         ],
       });
     }

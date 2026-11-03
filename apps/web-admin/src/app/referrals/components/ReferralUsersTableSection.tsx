@@ -120,7 +120,7 @@ export function ReferralUsersTableSection({
                 Người dùng
               </Table.Column>
               <Table.Column className="px-5 py-3 text-[10px] font-bold uppercase tracking-wider text-foreground/45">
-                Mã giới thiệu
+                SĐT giới thiệu
               </Table.Column>
               <Table.Column className="px-5 py-3 text-[10px] font-bold uppercase tracking-wider text-foreground/45">
                 Lượt giới thiệu
@@ -160,14 +160,14 @@ export function ReferralUsersTableSection({
                             {u.name}
                           </p>
                           <p className="truncate text-xs text-foreground/50">
-                            {u.email ?? u.phone ?? "—"}
+                            {u.email ?? "—"}
                           </p>
                         </div>
                       </div>
                     </Table.Cell>
                     <Table.Cell className="px-5 py-3">
-                      <span className="rounded-lg bg-[#f3f4f6] px-2 py-1 font-mono text-xs font-semibold uppercase text-[#1a3c34] ring-1 ring-black/6">
-                        {u.referralCode}
+                      <span className="rounded-lg bg-[#f3f4f6] px-2 py-1 text-xs font-semibold tabular-nums text-[#1a3c34] ring-1 ring-black/6">
+                        {u.phone ?? "—"}
                       </span>
                     </Table.Cell>
                     <Table.Cell className="px-5 py-3 text-sm tabular-nums text-foreground/80">

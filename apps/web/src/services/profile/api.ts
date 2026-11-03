@@ -6,7 +6,6 @@ export interface UserProfileData {
   email: string | null
   phone: string | null
   avatar: string | null
-  referralCode: string
   pointBalance: number
   lockedPoints: number
   availablePoints: number

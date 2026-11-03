@@ -47,7 +47,7 @@ export class ReferralRewardProcessingService {
     if (!order.userId) return { status: 'skipped', reason: 'no_user_on_order' };
 
     const b = await this.prisma.user.findUnique({ where: { id: order.userId } });
-    if (!b || !b.referredBy || !b.phone || !b.phoneVerifiedAt) {
+    if (!b || !b.referredById || !b.phone || !b.phoneVerifiedAt) {
       return { status: 'skipped', reason: 'no_referral_or_phone' };
     }
 
@@ -57,7 +57,7 @@ export class ReferralRewardProcessingService {
     });
     if (creditedBefore) return { status: 'skipped', reason: 'already_rewarded_referred_user' };
 
-    const a = await this.prisma.user.findFirst({ where: { referralCode: b.referredBy } });
+    const a = await this.prisma.user.findUnique({ where: { id: b.referredById } });
     if (!a || a.id === b.id) return { status: 'skipped', reason: 'referrer_not_found' };
 
     if (cfg.blockSameIpAsReferrer && b.registrationIp && a.registrationIp) {

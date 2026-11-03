@@ -42,9 +42,9 @@ export default function ReferralScreen() {
     },
   })
 
-  const referralLink = user?.referralCode
-    ? `https://ujcha.vn/?ref=${user.referralCode}`
-    : null
+  // SĐT chính là mã giới thiệu; link mang dạng có mã vùng (84…) cho số VN cũ lưu 0….
+  const refDigits = user?.phone ? user.phone.replace(/D/g, '').replace(/^0/, '84') : ''
+  const referralLink = refDigits ? `https://ujcha.vn/register?ref=${refDigits}` : null
 
   async function handleShare() {
     if (!referralLink) return
@@ -68,7 +68,7 @@ export default function ReferralScreen() {
         <View className="bg-primary rounded-2xl p-5 mb-4">
           <Text className="text-white/70 text-xs uppercase tracking-widest mb-1">{t('your_referral_code')}</Text>
           <Text className="text-white text-2xl font-bold tracking-widest mb-3">
-            {user?.referralCode ?? '—'}
+            {user?.phone ?? '—'}
           </Text>
           <TouchableOpacity
             onPress={handleShare}

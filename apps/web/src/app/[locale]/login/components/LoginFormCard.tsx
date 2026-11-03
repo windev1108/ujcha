@@ -1,7 +1,7 @@
 "use client";
 
 import { Link } from "@heroui/react";
-import { Check, Eye, EyeOff, Lock, Phone } from "lucide-react";
+import { Check, Eye, EyeOff, Lock } from "lucide-react";
 import { useState, useEffect } from "react";
 import { Logo } from "@/components/common/Logo";
 import { AuthSplitLayout } from "@/components/auth/AuthSplitLayout";
@@ -9,6 +9,8 @@ import { useLocalizedHref } from "@/i18n/use-localized-href";
 import { useLoginMutation } from "@/services/auth/hooks";
 import { useTranslations } from "next-intl";
 import { parseApiError } from "@/lib/api-error";
+import { PhoneInput, usePhoneCountry } from "@/components/auth/PhoneInput";
+import { formatPhone, phoneFromInput, stripTrunkZero } from "@/lib/phone";
 
 type TFn = ReturnType<typeof useTranslations>;
 
@@ -33,15 +35,11 @@ function loginErrorMessage(e: unknown, t: TFn): string {
   }
 }
 
-function isValidPhone(phone: string): boolean {
-  const digits = phone.replace(/\D/g, "");
-  return digits.length >= 9 && digits.length <= 11;
-}
-
 export function LoginFormCard() {
   const t = useTranslations();
   const { route } = useLocalizedHref();
   const [phone, setPhone] = useState("");
+  const [country, setCountry] = usePhoneCountry();
   const [password, setPassword] = useState("");
   const [showPwd, setShowPwd] = useState(false);
   const [rememberMe, setRememberMe] = useState(false);
@@ -49,21 +47,27 @@ export function LoginFormCard() {
   const [submitted, setSubmitted] = useState(false);
   const login = useLoginMutation();
 
+  // localStorage chỉ có ở client → nạp thông tin đã lưu sau mount.
+  /* eslint-disable react-hooks/set-state-in-effect */
   useEffect(() => {
     try {
       const raw = localStorage.getItem("ujcha_saved_credentials");
       if (!raw) return;
       const { phone: savedPhone, password: savedPassword } = JSON.parse(raw);
-      setPhone(savedPhone ?? "");
+      // Hiển thị lại không kèm số 0 đầu vì ô đã có mã vùng (VN: 912 345 678, nước khác: +1 …).
+      if (savedPhone) setPhone(stripTrunkZero(formatPhone(String(savedPhone)), "VN"));
       setPassword(savedPassword ?? "");
       setRememberMe(true);
     } catch {
       // corrupted entry — ignore
     }
   }, []);
+  /* eslint-enable react-hooks/set-state-in-effect */
 
+  // Gõ 0912…, 84912… hay 912… đều được; tài khoản cũ lưu 0912… vẫn khớp vì server tra cả dạng cũ.
+  const loginPhone = phoneFromInput(phone, country);
   const phoneEmpty = !phone.trim();
-  const phoneInvalid = !phoneEmpty && !isValidPhone(phone);
+  const phoneInvalid = !phoneEmpty && phone.replace(/\D/g, "").length >= 8 && !loginPhone;
   const passwordEmpty = !password;
 
   const phoneError =
@@ -72,16 +76,16 @@ export function LoginFormCard() {
         null;
   const passwordError = submitted && passwordEmpty ? t("error_password_required") : null;
 
-  const canSubmit = !phoneEmpty && isValidPhone(phone) && !passwordEmpty;
+  const canSubmit = !!loginPhone && !passwordEmpty;
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     setSubmitted(true);
-    if (!canSubmit) return;
-    login.mutate({ phone: phone.trim(), password }, {
+    if (!canSubmit || !loginPhone) return;
+    login.mutate({ phone: loginPhone, countryCode: country, password }, {
       onSuccess: () => {
         if (rememberMe) {
-          localStorage.setItem("ujcha_saved_credentials", JSON.stringify({ phone: phone.trim(), password }));
+          localStorage.setItem("ujcha_saved_credentials", JSON.stringify({ phone: loginPhone, password }));
         } else {
           localStorage.removeItem("ujcha_saved_credentials");
         }
@@ -105,28 +109,15 @@ export function LoginFormCard() {
         {/* Phone */}
         <div className="space-y-1.5">
           <label className="block text-xs font-semibold text-foreground/60">{t("phone_number")}</label>
-          <div className="relative">
-            <Phone
-              className={`pointer-events-none absolute left-3.5 top-1/2 size-4 -translate-y-1/2 transition-colors ${phoneError ? "text-red-400" : "text-foreground/35"}`}
-              aria-hidden
-            />
-            <input
-              type="tel"
-              inputMode="tel"
-              placeholder={t("phone_placeholder")}
-              value={phone}
-              onChange={(e) => setPhone(e.target.value)}
-              onBlur={() => setPhoneTouched(true)}
-              autoComplete="tel"
-              autoFocus
-              aria-invalid={!!phoneError}
-              aria-describedby={phoneError ? "phone-error" : undefined}
-              className={`h-11 w-full rounded-xl border-0 bg-black/[0.04] pl-10 pr-4 text-sm ring-1 transition placeholder:text-foreground/30 focus:bg-white focus:outline-none focus:ring-2 ${phoneError
-                ? "ring-red-300 focus:ring-red-400"
-                : "ring-black/[0.08] focus:ring-[#1a3c34]/40"
-                }`}
-            />
-          </div>
+          <PhoneInput
+            value={phone}
+            onChange={setPhone}
+            country={country}
+            onCountryChange={setCountry}
+            onBlur={() => setPhoneTouched(true)}
+            invalid={!!phoneError}
+            autoFocus
+          />
           {phoneError && (
             <p id="phone-error" role="alert" className="flex items-center gap-1 text-xs text-red-500">
               {phoneError}

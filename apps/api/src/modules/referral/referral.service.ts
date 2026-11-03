@@ -1,8 +1,4 @@
-import {
-  BadRequestException,
-  ConflictException,
-  Injectable,
-} from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, HttpException, HttpStatus } from '@nestjs/common';
 import {
   PaymentStatus,
   PointSource,
@@ -10,6 +6,8 @@ import {
   ReferralRewardStatus,
 } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
+import { RedisService } from '../redis/redis.service';
+import { legacyPhoneForms, normalizePhone } from '../../helper/phone';
 import { PointService } from '../point/point.service';
 
 export type InvitationStatus =
@@ -77,13 +75,24 @@ function maskPhone(phone: string): string {
   return `***${phone.slice(-3)}`;
 }
 
+const LOOKUP_WINDOW_SECONDS = 10 * 60;
+const LOOKUP_MAX_PER_WINDOW = 20;
+
+/** "Nguyễn Văn An" → "Nguyễn V. An": đủ để nhận ra người quen, không lộ tên đầy đủ. */
+function maskPersonName(name: string): string {
+  const parts = name.trim().split(/s+/).filter(Boolean);
+  if (parts.length <= 2) return parts.join(' ');
+  const middle = parts.slice(1, -1).map((p) => `${p[0]}.`).join(' ');
+  return `${parts[0]} ${middle} ${parts[parts.length - 1]}`;
+}
+
+
 export type MilestoneTierId = 'bronze' | 'silver' | 'gold' | 'diamond';
 
 export type LeaderboardEntry = {
   rank: number;
   name: string;
   avatar: string | null;
-  referralCode: string;
   successfulReferrals: number;
   tier: MilestoneTierId | null;
 };
@@ -103,14 +112,10 @@ export class ReferralService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly pointService: PointService,
+    private readonly redis: RedisService,
   ) {}
 
   async getMyStats(userId: string): Promise<ReferralMyStats> {
-    const user = await this.prisma.user.findUnique({
-      where: { id: userId },
-      select: { referralCode: true },
-    });
-
     const todayUtc = new Date();
     todayUtc.setUTCHours(0, 0, 0, 0);
 
@@ -124,7 +129,7 @@ export class ReferralService {
       cfg,
     ] = await Promise.all([
       this.prisma.user.count({
-        where: { referredBy: user?.referralCode ?? '' },
+        where: { referredById: userId },
       }),
       this.prisma.referralReward.count({
         where: { beneficiaryId: userId, status: ReferralRewardStatus.credited },
@@ -225,7 +230,6 @@ export class ReferralService {
       this.prisma.user.findUnique({
         where: { id: userId },
         select: {
-          referralCode: true,
           registrationIp: true,
           registrationDeviceId: true,
         },
@@ -242,7 +246,7 @@ export class ReferralService {
     if (!referrer) return [];
 
     const invited = await this.prisma.user.findMany({
-      where: { referredBy: referrer.referralCode },
+      where: { referredById: userId },
       orderBy: { createdAt: 'desc' },
       take: 50,
       select: {
@@ -380,7 +384,7 @@ export class ReferralService {
     const userIds = grouped.map((g) => g.beneficiaryId);
     const users = await this.prisma.user.findMany({
       where: { id: { in: userIds } },
-      select: { id: true, name: true, avatar: true, referralCode: true },
+      select: { id: true, name: true, avatar: true },
     });
     const userMap = new Map(users.map((u) => [u.id, u]));
 
@@ -398,11 +402,37 @@ export class ReferralService {
         rank: i + 1,
         name: u?.name ?? 'Ẩn danh',
         avatar: u?.avatar ?? null,
-        referralCode: u?.referralCode ?? '',
         successfulReferrals: count,
         tier,
       };
     });
+  }
+
+  /**
+   * Kiểm tra SĐT người giới thiệu khi đăng ký (public). Chỉ trả tên đã che bớt để người dùng
+   * xác nhận đúng người; giới hạn theo IP để không dùng endpoint này dò danh sách SĐT.
+   */
+  async lookupReferrer(
+    phoneRaw: string,
+    ip: string,
+  ): Promise<{ valid: boolean; found: boolean; name?: string; phone?: string }> {
+    const hits = await this.redis.incrementWindow(`referral:lookup:${ip}`, LOOKUP_WINDOW_SECONDS);
+    if (hits > LOOKUP_MAX_PER_WINDOW) {
+      throw new HttpException(
+        { message: 'Bạn tra cứu quá nhiều lần, vui lòng thử lại sau.', code: 'REFERRAL_LOOKUP_RATE_LIMITED' },
+        HttpStatus.TOO_MANY_REQUESTS,
+      );
+    }
+    const phone = normalizePhone(phoneRaw);
+    if (!phone) return { valid: false, found: false };
+
+    const user = await this.prisma.user.findFirst({
+      where: { phone: { in: [phone, ...legacyPhoneForms(phone)] } },
+      select: { name: true },
+    });
+    return user
+      ? { valid: true, found: true, name: maskPersonName(user.name), phone }
+      : { valid: true, found: false, phone };
   }
 
   async getClaimedMilestones(userId: string): Promise<MilestoneTierId[]> {

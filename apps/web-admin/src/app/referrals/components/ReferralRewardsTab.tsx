@@ -108,8 +108,8 @@ export function ReferralRewardsTab() {
                           <p className="truncate font-semibold text-foreground">
                             {r.beneficiary.name}
                           </p>
-                          <p className="truncate font-mono text-xs text-foreground/50">
-                            {r.beneficiary.referralCode}
+                          <p className="truncate text-xs tabular-nums text-foreground/50">
+                            {r.beneficiary.phone ?? "—"}
                           </p>
                         </Table.Cell>
                         <Table.Cell className="max-w-[180px] px-5 py-3">

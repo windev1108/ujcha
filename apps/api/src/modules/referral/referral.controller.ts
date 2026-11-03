@@ -1,6 +1,7 @@
-import { Body, Controller, Get, Post, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Post, Query, Req, UseGuards } from '@nestjs/common';
+import type { Request } from 'express';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
-import { IsIn } from 'class-validator';
+import { IsIn, IsString, MaxLength, MinLength } from 'class-validator';
 import { CurrentUserId } from '../auth/decorators/current-user-id.decorator';
 import { JwtAuthGuard } from '../auth/jwt.guard';
 import type { MilestoneTierId } from './referral.service';
@@ -9,6 +10,19 @@ import { ReferralService } from './referral.service';
 class ClaimMilestoneDto {
   @IsIn(['bronze', 'silver', 'gold', 'diamond'])
   tier!: MilestoneTierId;
+}
+
+class LookupReferrerQuery {
+  @IsString()
+  @MinLength(8)
+  @MaxLength(20)
+  phone!: string;
+}
+
+function clientIp(req: Request): string {
+  const xff = req.headers['x-forwarded-for'];
+  if (typeof xff === 'string' && xff.length > 0) return xff.split(',')[0].trim();
+  return req.socket?.remoteAddress ?? req.ip ?? 'unknown';
 }
 
 @ApiTags('referral')
@@ -20,6 +34,14 @@ export class ReferralController {
   @ApiOperation({ summary: 'Cấu hình chương trình giới thiệu (public)' })
   getPublicConfig() {
     return this.referralService.getPublicConfig();
+  }
+
+  @Get('lookup')
+  @ApiOperation({
+    summary: 'Kiểm tra SĐT người giới thiệu khi đăng ký (public, giới hạn theo IP) — trả tên đã che bớt',
+  })
+  lookupReferrer(@Query() q: LookupReferrerQuery, @Req() req: Request) {
+    return this.referralService.lookupReferrer(q.phone, clientIp(req));
   }
 
   @Get('leaderboard')

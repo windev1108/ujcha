@@ -1,18 +1,23 @@
-import { randomBytes } from 'node:crypto';
 import {
   Injectable,
-  InternalServerErrorException,
   NotFoundException,
 } from '@nestjs/common';
 import { Prisma, User } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
+import { legacyPhoneForms, phoneContainsFilters } from '../../helper/phone';
 
 @Injectable()
 export class UserService {
   constructor(private readonly prisma: PrismaService) { }
 
-  findByPhone(phone: string): Promise<User | null> {
-    return this.prisma.user.findUnique({ where: { phone } });
+  /** `phone` đã chuẩn hoá E.164; vẫn khớp tài khoản cũ lưu dạng 0… / 84… nếu chưa migrate. */
+  async findByPhone(phone: string): Promise<User | null> {
+    const exact = await this.prisma.user.findUnique({ where: { phone } });
+    if (exact || !phone.startsWith('+')) return exact;
+    const legacy = legacyPhoneForms(phone);
+    return legacy.length
+      ? this.prisma.user.findFirst({ where: { phone: { in: legacy } } })
+      : null;
   }
 
   findByEmail(email: string): Promise<User | null> {
@@ -25,10 +30,6 @@ export class UserService {
 
   findById(id: string): Promise<User | null> {
     return this.prisma.user.findUnique({ where: { id } });
-  }
-
-  findByReferralCode(referralCode: string): Promise<User | null> {
-    return this.prisma.user.findUnique({ where: { referralCode } });
   }
 
   createUser(data: Prisma.UserUncheckedCreateInput): Promise<User> {
@@ -58,18 +59,6 @@ export class UserService {
     return u;
   }
 
-  async generateUniqueReferralCode(): Promise<string> {
-    for (let i = 0; i < 24; i++) {
-      const code = randomBytes(8).toString('hex').slice(0, 12).toUpperCase();
-      const exists = await this.findByReferralCode(code);
-      if (!exists) return code;
-    }
-    throw new InternalServerErrorException({
-      message: 'Không tạo được mã giới thiệu duy nhất.',
-      code: 'REFERRAL_CODE_GENERATION_FAILED',
-    });
-  }
-
   /**
    * Tìm **User** (khách ứng dụng) — model `User`, không dùng bảng `Admin`.
    * Phục vụ POS / gắn khách khi tạo đơn.
@@ -81,7 +70,7 @@ export class UserService {
         ? {
           OR: [
             { name: { contains: qx, mode: 'insensitive' } },
-            { phone: { contains: qx, mode: 'insensitive' } },
+            ...phoneContainsFilters(qx),
             { email: { contains: qx, mode: 'insensitive' } },
           ],
         }
@@ -114,7 +103,7 @@ export class UserService {
       ? {
           OR: [
             { name: { contains: qx, mode: 'insensitive' as const } },
-            { phone: { contains: qx, mode: 'insensitive' as const } },
+            ...phoneContainsFilters(qx),
             { email: { contains: qx, mode: 'insensitive' as const } },
           ],
         }
@@ -133,7 +122,6 @@ export class UserService {
           email: true,
           avatar: true,
           pointBalance: true,
-          referralCode: true,
           createdAt: true,
           suspiciousAt: true,
         },

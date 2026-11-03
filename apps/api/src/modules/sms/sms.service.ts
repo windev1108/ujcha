@@ -1,4 +1,5 @@
 import { Injectable, Logger, UnauthorizedException } from '@nestjs/common';
+import { phoneSearchVariants } from '../../helper/phone';
 import { ConfigService } from '@nestjs/config';
 import { Prisma } from '@prisma/client';
 import { createHmac, timingSafeEqual } from 'node:crypto';
@@ -231,8 +232,9 @@ export class SmsService {
   }
 
   async listLogs(page: number, limit: number, phone?: string, status?: string) {
-    const phoneWhere: Prisma.SmsLogWhereInput = phone
-      ? { phone: { contains: phone } }
+    const variants = phone ? phoneSearchVariants(phone) : [];
+    const phoneWhere: Prisma.SmsLogWhereInput = variants.length
+      ? { OR: variants.map((v) => ({ phone: { contains: v } })) }
       : {};
     const where: Prisma.SmsLogWhereInput = {
       ...phoneWhere,

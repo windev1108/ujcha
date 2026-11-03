@@ -53,6 +53,7 @@
     "google-auth-library": "^10.0.0",
     "ioredis": "^5.10.1",
     "jsonwebtoken": "^9.0.0",
+    "libphonenumber-js": "1.12.10",
     "multer": "^2.4.0",
     "nodemailer": "^8.0.10",
     "passport": "^0.7.0",

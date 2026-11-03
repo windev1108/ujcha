@@ -1,4 +1,5 @@
 'use client';
+import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useAuthStore } from '@/store/auth-store';
 import {
@@ -8,6 +9,7 @@ import {
   fetchClaimedMilestones,
   fetchLeaderboard,
   claimMilestone,
+  lookupReferrer,
   type MilestoneTierId,
 } from './api';
 
@@ -66,4 +68,21 @@ export function useClaimMilestoneMutation() {
       void qc.invalidateQueries({ queryKey: ['referral-my-stats'] });
     },
   });
+}
+
+/** Tra người giới thiệu theo SĐT (đã chuẩn hoá E.164) — chờ người dùng ngừng gõ 400ms mới gọi. */
+export function useReferrerLookupQuery(phone: string | null) {
+  const [debounced, setDebounced] = useState(phone);
+  useEffect(() => {
+    const id = setTimeout(() => setDebounced(phone), 400);
+    return () => clearTimeout(id);
+  }, [phone]);
+  const query = useQuery({
+    queryKey: ['referral-lookup', debounced],
+    queryFn: () => lookupReferrer(debounced!),
+    enabled: !!debounced,
+    staleTime: 5 * 60_000,
+    retry: false,
+  });
+  return { ...query, isPending: !!phone && (phone !== debounced || query.isFetching) };
 }
