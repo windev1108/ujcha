@@ -13,6 +13,9 @@ export interface CreateNotificationInput {
 
 export type BroadcastNotificationInput = Omit<CreateNotificationInput, 'userId'>;
 
+/** Số thông báo mới nhất người dùng xem được; phần cũ hơn bị cron dọn. */
+export const NOTIFICATION_VISIBLE_LIMIT = 20;
+
 @Injectable()
 export class NotificationService {
   constructor(
@@ -96,8 +99,8 @@ export class NotificationService {
   getForUser(userId: string) {
     return this.prisma.notification.findMany({
       where: { userId },
-      orderBy: { updatedAt: 'desc' },
-      take: 20,
+      orderBy: [{ updatedAt: 'desc' }, { id: 'desc' }],
+      take: NOTIFICATION_VISIBLE_LIMIT,
     });
   }
 
@@ -115,11 +118,15 @@ export class NotificationService {
     });
   }
 
+  /** Chỉ đếm trong các thông báo đang hiển thị — bản cũ chưa bị cron dọn không làm badge kẹt số. */
   async countUnread(userId: string) {
-    const count = await this.prisma.notification.count({
-      where: { userId, isRead: false },
+    const visible = await this.prisma.notification.findMany({
+      where: { userId },
+      orderBy: [{ updatedAt: 'desc' }, { id: 'desc' }],
+      take: NOTIFICATION_VISIBLE_LIMIT,
+      select: { isRead: true },
     });
-    return { count };
+    return { count: visible.filter((n) => !n.isRead).length };
   }
 
   deleteOne(id: string, userId: string) {

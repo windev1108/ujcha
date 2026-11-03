@@ -91,6 +91,12 @@ import { StoreClosedDialog } from "@/components/common/StoreClosedDialog";
 import { fetchGroupChatMessages, sendGroupChatMessage } from "@/services/chat/api";
 import { ChatBubble } from "@/components/chat/ChatBubble";
 import { OverflowPills } from "@/components/common/OverflowPills";
+import {
+  loadGroupOrderMemory,
+  reorderableItems,
+  saveGroupOrderMemory,
+  type GroupOrderMemory,
+} from "@/lib/group-order-memory";
 
 const SESSION_KEY = (token: string) => `group_order_session_${token}`;
 const PARTICIPANT_KEY = (token: string) => `group_order_participant_${token}`;
@@ -1031,6 +1037,123 @@ function HostRewardCard({
 
 // ── ShareLinkBox ──────────────────────────────────────────────────────────────
 
+function rememberParticipantOrder(p: GroupOrderState["participants"][number] | undefined) {
+  if (!p || p.items.length === 0) return;
+  saveGroupOrderMemory({
+    name: p.userId ? null : p.name,
+    items: p.items.map((item) => ({
+      productId: item.productId,
+      productName: item.product?.name ?? "",
+      productNameTranslation: item.product?.nameTranslation ?? null,
+      imageUrl: item.product?.imageUrls?.[0] ?? null,
+      quantity: item.quantity,
+      selectedOptions: item.selectedOptions ?? {},
+      toppings: item.toppings ?? [],
+      note: item.note ?? undefined,
+    })),
+  });
+}
+
+function LastOrderSuggestion({
+  memory,
+  saving,
+  onReorder,
+  onDismiss,
+}: {
+  memory: GroupOrderMemory;
+  saving: boolean;
+  onReorder: (items: DraftItem[], skippedCount: number) => void;
+  onDismiss: () => void;
+}) {
+  const t = useTranslations();
+  const locale = useLocale();
+  const { data: products = [], isLoading } = useProductsQuery();
+  const { ok, skipped } = useMemo(() => reorderableItems(memory.items, products), [memory.items, products]);
+  const productById = useMemo(() => new Map(products.map((p) => [p.id, p])), [products]);
+
+  if (isLoading || ok.length === 0) return null;
+
+  return (
+    <motion.div
+      initial={{ opacity: 0, y: 14 }}
+      animate={{ opacity: 1, y: 0 }}
+      className="rounded-3xl border border-black/6 bg-white p-5 shadow-[0_4px_20px_-8px_rgba(0,0,0,0.10)] sm:p-6"
+    >
+      <div className="flex items-start justify-between gap-3">
+        <div>
+          <p className="text-[10px] font-semibold uppercase tracking-[0.2em] text-muted">{t("group_last_order_eyebrow")}</p>
+          <h3 className="mt-1 text-base font-semibold text-foreground">{t("group_last_order_title")}</h3>
+        </div>
+        <button
+          type="button"
+          onClick={onDismiss}
+          aria-label={t("group_last_order_dismiss")}
+          className="flex size-8 shrink-0 items-center justify-center rounded-full text-muted transition-colors hover:bg-surface-card hover:text-foreground"
+        >
+          <X className="size-4" />
+        </button>
+      </div>
+
+      <ul className="mt-4 divide-y divide-black/6">
+        {ok.map((item, i) => {
+          const product = productById.get(item.productId)!;
+          const detail = lineSummary(product, item, locale);
+          const image = product.imageUrls?.[0] ?? item.imageUrl;
+          return (
+            <li key={`${item.productId}-${i}`} className="flex items-center gap-3 py-2.5">
+              <div className="relative size-11 shrink-0 overflow-hidden rounded-xl bg-surface-card">
+                {image && <Image src={image} alt={getDisplayName(product, locale)} fill sizes="44px" className="object-cover" />}
+              </div>
+              <div className="min-w-0 flex-1">
+                <p className="truncate text-sm font-semibold text-foreground">
+                  <span className="tabular-nums text-kun-primary">{item.quantity}×</span> {getDisplayName(product, locale)}
+                </p>
+                {(detail || item.note) && (
+                  <p className="truncate text-xs text-muted">{[detail, item.note].filter(Boolean).join(" · ")}</p>
+                )}
+              </div>
+            </li>
+          );
+        })}
+      </ul>
+
+      {skipped.length > 0 && (
+        <p className="mt-2 text-xs text-muted">{t("group_last_order_skipped", { count: skipped.length })}</p>
+      )}
+
+      <div className="mt-4 flex flex-col gap-2 sm:flex-row">
+        <button
+          type="button"
+          disabled={saving}
+          onClick={() =>
+            onReorder(
+              ok.map(({ productId, quantity, selectedOptions, toppings, note }) => ({
+                productId,
+                quantity,
+                selectedOptions: selectedOptions ?? {},
+                toppings: toppings ?? [],
+                note,
+              })),
+              skipped.length,
+            )
+          }
+          className="flex h-11 flex-1 items-center justify-center gap-2 rounded-full bg-[#1a3c34] px-6 text-[15px] font-semibold text-white transition-opacity hover:opacity-90 disabled:opacity-50"
+        >
+          {saving ? <Loader2 className="size-4 animate-spin" /> : <Zap className="size-4" />}
+          {t("group_last_order_reorder")}
+        </button>
+        <button
+          type="button"
+          onClick={onDismiss}
+          className="flex h-11 flex-1 items-center justify-center rounded-full border border-black/16 bg-white px-6 text-[15px] font-semibold text-foreground transition-colors hover:bg-surface-soft"
+        >
+          {t("group_last_order_other")}
+        </button>
+      </div>
+    </motion.div>
+  );
+}
+
 function ShareLinkBox({ token: _token }: { token: string }) {
   const t = useTranslations();
   const [copied, setCopied] = useState(false);
@@ -1240,6 +1363,16 @@ export function GroupOrderPageShell() {
   }, [leaveNotif]);
   const [needsGuestName, setNeedsGuestName] = useState(false);
   const [guestNameInput, setGuestNameInput] = useState("");
+  const [lastOrder, setLastOrder] = useState<GroupOrderMemory | null>(null);
+  const [lastOrderDismissed, setLastOrderDismissed] = useState(false);
+  const [reordering, setReordering] = useState(false);
+
+  // Đọc sau khi mount: localStorage không có lúc render phía server.
+  useEffect(() => {
+    const memory = loadGroupOrderMemory();
+    setLastOrder(memory);
+    if (memory?.name) setGuestNameInput((v) => v || memory.name!);
+  }, []);
   const [duplicateTab, setDuplicateTab] = useState(false);
   const [actionLoading, setActionLoading] = useState(false);
   const [lockLoading, setLockLoading] = useState(false);
@@ -1516,9 +1649,10 @@ export function GroupOrderPageShell() {
 
   // Redirect to order detail as soon as an order is created (bank_transfer → on lock; cash → after checkout)
   useEffect(() => {
-    if (state?.order?.paymentCode) {
-      router.push(ROUTES.ORDER_DETAIL(state.order.paymentCode));
-    }
+    if (!state?.order?.paymentCode) return;
+    rememberParticipantOrder(me);
+    router.push(ROUTES.ORDER_DETAIL(state.order.paymentCode));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [state?.order?.paymentCode, router]);
 
   // Auto-confirm cash split participants — cash is collected by shipper on delivery, no manual confirmation needed
@@ -1740,6 +1874,8 @@ export function GroupOrderPageShell() {
       const go = res.groupOrder;
       setState(go);
       if (go.order?.paymentCode) {
+        // Lưu ngay: trang chuyển đi trước khi effect theo state kịp chạy.
+        rememberParticipantOrder(go.participants.find((p) => p.isHost));
         router.push(ROUTES.ORDER_DETAIL(go.order.paymentCode));
       }
     } catch (e: unknown) {
@@ -1764,6 +1900,7 @@ export function GroupOrderPageShell() {
       const go = res.groupOrder;
       setState(go);
       if (go.order?.paymentCode) {
+        rememberParticipantOrder(go.participants.find((p) => p.isHost));
         router.push(ROUTES.ORDER_DETAIL(go.order.paymentCode));
       }
     } catch (e: unknown) {
@@ -1813,6 +1950,27 @@ export function GroupOrderPageShell() {
       toast.error(typeof msg === "string" ? msg : msg.join(", "));
     } finally {
       setPickerSaving(false);
+    }
+  };
+
+  const handleReorder = async (items: DraftItem[], skippedCount: number) => {
+    if (!sessionToken) return;
+    setReordering(true);
+    try {
+      const newState = await updateGroupOrderItems(token, sessionToken, items);
+      setState(newState);
+      setLastOrderDismissed(true);
+      toast.success(
+        skippedCount > 0
+          ? t("group_last_order_added_partial", { count: skippedCount })
+          : t("group_last_order_added"),
+      );
+    } catch (e: unknown) {
+      const err = e as { response?: { data?: { message?: string | string[] } } };
+      const msg = err?.response?.data?.message ?? "Có lỗi xảy ra.";
+      toast.error(typeof msg === "string" ? msg : msg.join(", "));
+    } finally {
+      setReordering(false);
     }
   };
 
@@ -1930,6 +2088,9 @@ export function GroupOrderPageShell() {
               maxLength={60}
               className="w-full rounded-2xl border border-black/10 bg-surface-soft px-4 py-3 text-sm outline-none focus:border-[#1a3c34] focus:ring-2 focus:ring-[#1a3c34]/20"
             />
+            {lastOrder?.name && guestNameInput.trim() === lastOrder.name && (
+              <p className="px-1 text-xs text-muted">{t("group_order_guest_name_remembered")}</p>
+            )}
             <button
               type="submit"
               disabled={joining || !guestNameInput.trim()}
@@ -2150,6 +2311,16 @@ export function GroupOrderPageShell() {
               canPick={isHost && !me?.isReady}
               onPick={() => setShowPicker(true)}
             />
+
+            {me && state.status === "collecting" && !me.isReady && me.items.length === 0 &&
+              lastOrder && lastOrder.items.length > 0 && !lastOrderDismissed && (
+                <LastOrderSuggestion
+                  memory={lastOrder}
+                  saving={reordering}
+                  onReorder={(items, skipped) => void handleReorder(items, skipped)}
+                  onDismiss={() => setLastOrderDismissed(true)}
+                />
+              )}
 
             {/* My actions — pick / ready */}
             {me && state.status === "collecting" && !me.isReady && (

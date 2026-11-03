@@ -332,6 +332,12 @@ export function ProductOptionPanel({ product }: Props) {
         </label>
         <input
           type="text"
+          name="item-note"
+          autoComplete="off"
+          spellCheck={false}
+          data-1p-ignore
+          data-lpignore="true"
+          data-form-type="other"
           value={note}
           onChange={(e) => setNote(e.target.value)}
           placeholder={t("note_placeholder")}

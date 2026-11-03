@@ -58,11 +58,24 @@ type Props = {
   open: boolean;
   onClose: () => void;
   editItem?: ApiCartItem | null;
-  onGroupConfirm?: (value: GroupOrderDraftValue) => void;
+  /** Chế độ tự xử lý món (đơn nhóm, gọi tại bàn): modal không đụng tới giỏ hàng. */
+  onGroupConfirm?: (value: GroupOrderDraftValue, meta: { unitPrice: number }) => void;
   groupInitial?: GroupOrderDraftValue;
+  confirmLabel?: string;
+  notePlaceholder?: string;
 };
 
-export function ProductQuickAddModal({ product, productIndex = 0, open, onClose, editItem, onGroupConfirm, groupInitial }: Props) {
+export function ProductQuickAddModal({
+  product,
+  productIndex = 0,
+  open,
+  onClose,
+  editItem,
+  onGroupConfirm,
+  groupInitial,
+  confirmLabel,
+  notePlaceholder,
+}: Props) {
   const isGroupOrderMode = !!onGroupConfirm;
   const isEditMode = !!editItem;
   const t = useTranslations();
@@ -203,7 +216,7 @@ export function ProductQuickAddModal({ product, productIndex = 0, open, onClose,
           .filter((top) => selectedToppings.has(top.id))
           .map((top) => ({ toppingId: top.id, name: top.name, price: top.price, nameTranslation: top.nameTranslation ?? undefined })),
         note: note.trim() || undefined,
-      });
+      }, { unitPrice });
       onClose();
       return;
     }
@@ -314,98 +327,58 @@ export function ProductQuickAddModal({ product, productIndex = 0, open, onClose,
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: 40 }}
             transition={{ type: "spring", stiffness: 340, damping: 32 }}
-            className="fixed inset-x-0 bottom-0 z-[9999] mx-auto flex max-h-[92dvh] w-full flex-col overflow-hidden rounded-t-[28px] bg-white shadow-[0_-8px_60px_-8px_rgba(0,0,0,0.22)] md:inset-0 md:m-auto md:max-h-[88vh] md:max-w-[780px] md:rounded-[28px]"
+            className="fixed inset-x-0 bottom-0 z-[9999] mx-auto flex max-h-[92dvh] w-full flex-col overflow-hidden rounded-t-[28px] bg-white shadow-[0_-8px_60px_-8px_rgba(0,0,0,0.22)] md:inset-0 md:m-auto md:h-fit md:max-h-[88vh] md:max-w-[520px] md:rounded-[28px]"
           >
-            <div className="flex min-h-0 flex-1 flex-col md:flex-row">
+            <div className="flex min-h-0 flex-1 flex-col">
+              <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
 
-              {/* ── Left: image panel (desktop only) ── */}
-              <div className="hidden md:flex md:w-[42%] md:shrink-0 md:flex-col">
-                <div
-                  className="relative flex-1 overflow-hidden rounded-l-[28px]"
-                  style={{ backgroundColor: activeImage ? undefined : bgColor }}
-                >
-                  {activeImage ? (
-                    <Image src={activeImage} alt={displayName} fill className="object-cover" sizes="(min-width: 768px) 350px" quality={88} priority />
-                  ) : (
-                    <div className="absolute inset-0 flex items-center justify-center">
-                      <span className="select-none text-7xl font-black text-white/15">
-                        {displayName.charAt(0).toUpperCase()}
-                      </span>
-                    </div>
-                  )}
-                  <div className="absolute inset-0 bg-gradient-to-t from-black/40 via-transparent to-black/10" />
-                  {hasDiscount && !isSoldOut && (
-                    <span className="absolute left-4 top-4 rounded-full bg-red-500 px-2.5 py-1 text-[11px] font-bold text-white shadow">
-                      -{resolvedProduct.discountPercent}%
-                    </span>
-                  )}
-                  {isSoldOut && (
-                    <div className="absolute inset-0 flex items-center justify-center bg-black/50">
-                      <span className="rounded-full border border-white/30 bg-black/60 px-4 py-1.5 text-sm font-semibold tracking-wide text-white">
-                        {t("sold_out")}
-                      </span>
-                    </div>
-                  )}
-                  {images.length > 1 && (
-                    <div className="absolute bottom-4 left-0 right-0 flex justify-center gap-1.5">
-                      {images.map((_, i) => (
-                        <button key={i} onClick={() => setActiveImageIdx(i)}
-                          className={`h-1.5 rounded-full transition-all ${i === activeImageIdx ? "w-5 bg-white" : "w-1.5 bg-white/50"}`}
-                        />
-                      ))}
-                    </div>
-                  )}
-                </div>
-              </div>
-
-              {/* ── Right: content panel ── */}
-              <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-
-                {/* Mobile image strip */}
-                <div
-                  className="relative h-48 w-full shrink-0 overflow-hidden md:hidden"
-                  style={{ backgroundColor: activeImage ? undefined : bgColor }}
-                >
-                  {activeImage ? (
-                    <Image src={activeImage} alt={displayName} fill className="object-cover" sizes="100vw" quality={85} priority />
-                  ) : (
-                    <div className="absolute inset-0 flex items-center justify-center">
-                      <span className="select-none text-6xl font-black text-white/15">
-                        {displayName.charAt(0).toUpperCase()}
-                      </span>
-                    </div>
-                  )}
-                  <div className="absolute inset-0 bg-gradient-to-t from-black/35 via-transparent to-transparent" />
-                  {hasDiscount && !isSoldOut && (
-                    <span className="absolute left-4 top-4 rounded-full bg-red-500 px-2.5 py-1 text-[11px] font-bold text-white shadow">
-                      -{resolvedProduct.discountPercent}%
-                    </span>
-                  )}
-                  {images.length > 1 && (
-                    <div className="absolute bottom-3 left-0 right-0 flex justify-center gap-1.5">
-                      {images.map((_, i) => (
-                        <button key={i} onClick={() => setActiveImageIdx(i)}
-                          className={`h-1.5 rounded-full transition-all ${i === activeImageIdx ? "w-5 bg-white" : "w-1.5 bg-white/50"}`}
-                        />
-                      ))}
-                    </div>
-                  )}
-                </div>
-
-                {/* Close button */}
                 <button
                   onClick={onClose}
-                  className="absolute right-4 top-4 z-10 flex size-8 items-center justify-center rounded-full bg-black/20 text-white backdrop-blur-sm transition-colors hover:bg-black/35 md:bg-white/90 md:text-foreground md:shadow-sm"
+                  className="absolute right-4 top-4 z-10 flex size-8 items-center justify-center rounded-full bg-surface-card text-foreground transition-colors hover:bg-black/10"
                   aria-label={t("close")}
                 >
                   <X className="size-4" />
                 </button>
 
-                {/* Scrollable body */}
                 <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 pb-4 pt-5 sm:px-6">
 
-                  {/* Header */}
-                  <div className="space-y-1.5">
+                  {/* Ảnh cố định cỡ nhỏ: ảnh nguồn của món thường nhỏ, kéo theo chiều cao modal sẽ bị nhòe. */}
+                  <div className="flex items-start gap-4 pr-10">
+                    <button
+                      type="button"
+                      disabled={images.length < 2}
+                      onClick={() => setActiveImageIdx((i) => (i + 1) % images.length)}
+                      aria-label={displayName}
+                      className="relative size-20 shrink-0 overflow-hidden rounded-2xl ring-1 ring-black/6 disabled:cursor-default sm:size-24"
+                      style={{ backgroundColor: activeImage ? undefined : bgColor }}
+                    >
+                      {activeImage ? (
+                        <Image src={activeImage} alt={displayName} fill className="object-cover" sizes="96px" quality={90} priority />
+                      ) : (
+                        <span className="absolute inset-0 flex select-none items-center justify-center text-3xl font-black text-white/25">
+                          {displayName.charAt(0).toUpperCase()}
+                        </span>
+                      )}
+                      {hasDiscount && !isSoldOut && (
+                        <span className="absolute left-1.5 top-1.5 rounded-full bg-red-500 px-1.5 py-0.5 text-[10px] font-bold text-white">
+                          -{resolvedProduct.discountPercent}%
+                        </span>
+                      )}
+                      {isSoldOut && (
+                        <span className="absolute inset-0 flex items-center justify-center bg-black/50 text-[11px] font-semibold text-white">
+                          {t("sold_out")}
+                        </span>
+                      )}
+                      {images.length > 1 && (
+                        <span className="absolute bottom-1.5 left-0 right-0 flex justify-center gap-1">
+                          {images.map((_, i) => (
+                            <span key={i} className={`h-1 rounded-full transition-all ${i === activeImageIdx ? "w-3 bg-white" : "w-1 bg-white/60"}`} />
+                          ))}
+                        </span>
+                      )}
+                    </button>
+
+                  <div className="min-w-0 flex-1 space-y-1.5">
                     <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-muted">
                       {getDisplayName(resolvedProduct.category, locale)}
                     </p>
@@ -432,12 +405,14 @@ export function ProductQuickAddModal({ product, productIndex = 0, open, onClose,
                         <p className="text-xs text-muted line-through sm:text-sm">{formatVnd(basePrice)}</p>
                       )}
                     </div>
-                    {getDisplayDescription(resolvedProduct, locale) && (
-                      <p className="text-[13px] leading-relaxed text-foreground/60 line-clamp-2">
-                        {getDisplayDescription(resolvedProduct, locale)}
-                      </p>
-                    )}
                   </div>
+                  </div>
+
+                  {getDisplayDescription(resolvedProduct, locale) && (
+                    <p className="mt-3 text-[13px] leading-relaxed text-foreground/60 line-clamp-2">
+                      {getDisplayDescription(resolvedProduct, locale)}
+                    </p>
+                  )}
 
                   <div className="my-4 h-px bg-black/[0.06]" />
 
@@ -543,9 +518,15 @@ export function ProductQuickAddModal({ product, productIndex = 0, open, onClose,
                     </label>
                     <input
                       type="text"
+                      name="item-note"
+                      autoComplete="off"
+                      spellCheck={false}
+                      data-1p-ignore
+                      data-lpignore="true"
+                      data-form-type="other"
                       value={note}
                       onChange={(e) => setNote(e.target.value)}
-                      placeholder={t("note_placeholder")}
+                      placeholder={notePlaceholder ?? t("note_placeholder")}
                       className="h-10 w-full rounded-xl border border-black/[0.09] bg-white px-3.5 text-[13px] text-foreground placeholder:text-muted/60 focus:border-kun-primary focus:outline-none focus:ring-2 focus:ring-kun-primary/20"
                     />
                   </div>
@@ -605,7 +586,7 @@ export function ProductQuickAddModal({ product, productIndex = 0, open, onClose,
                     ) : isGroupOrderMode ? (
                       <>
                         <Check className="size-4" />
-                        {groupInitial ? t("group_update_item_btn") : t("group_add_item_btn")}
+                        {confirmLabel ?? (groupInitial ? t("group_update_item_btn") : t("group_add_item_btn"))}
                       </>
                     ) : addedFeedback ? (
                       <>

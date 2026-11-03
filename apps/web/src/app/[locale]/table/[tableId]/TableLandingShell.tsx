@@ -11,12 +11,9 @@ import {
   LocateFixed,
   MapPin,
   MapPinOff,
-  Minus,
-  Plus,
   RotateCcw,
   Search,
   ShoppingBag,
-  StickyNote,
   Trash2,
   Utensils,
   X,
@@ -30,15 +27,14 @@ import { fetchPublicTable, type CreatedOrder, type PublicTableInfo } from "@/ser
 import { fetchCategories } from "@/services/category/api";
 import type { ApiProduct } from "@/services/product/types";
 import type { ApiCategory } from "@/services/category/types";
-import { normalizeOptionGroups, computeOptionSurcharge, formatVnd } from "@/lib/product-options";
+import { formatVnd } from "@/lib/product-options";
 
 import { ROUTES } from "@/lib/routes";
-import { getDisplayName, getValueLabel } from "@/lib/product-name";
+import { getDisplayName } from "@/lib/product-name";
 import { ProductCard } from "@/components/product/ProductCard";
+import { ProductQuickAddModal } from "@/components/product/ProductQuickAddModal";
 import { easeOutSmooth } from "../../(landing)/components/RevealSection";
 import { useProductsQuery } from "@/services/product/hooks";
-import { useOutOfStockToppingNames } from "@/services/topping/hooks";
-import { toppingNameKey } from "@/services/topping/api";
 import { OverflowPills } from "@/components/common/OverflowPills";
 
 const TABLE_STORAGE_KEY = "ujcha_table_id";
@@ -385,258 +381,6 @@ function CategoryTabs({
 //     </button>
 //   );
 // }
-
-// ── Product Pick Modal ────────────────────────────────────────────────────────
-
-function ProductPickModal({
-  product,
-  onAdd,
-  onClose,
-}: {
-  product: ApiProduct;
-  onAdd: (item: Omit<TableOrderItem, "localId">) => void;
-  onClose: () => void;
-}) {
-  const t = useTranslations();
-  const locale = useLocale();
-  const groups = normalizeOptionGroups(product.optionGroups);
-  // const productToppings = (product.toppings ?? []).filter((tp) => tp.isActive !== false);
-  const { data: oosNameKeys = [] } = useOutOfStockToppingNames();
-  const oosSet = useMemo(() => new Set(oosNameKeys), [oosNameKeys]);
-  const productToppings = (product?.toppings ?? [])
-    .filter((top) => top.isActive !== false)
-    .filter((top) => !oosSet.has(toppingNameKey(top.name)));
-
-  const baseEffective = product.finalPrice;
-
-  const [selectedOptions, setSelectedOptions] = useState<Record<string, string>>(() => {
-    const init: Record<string, string> = {};
-    for (const g of groups) {
-      if (g.values[0]) init[g.name] = g.values[0].label;
-    }
-    return init;
-  });
-  const [selectedToppingIds, setSelectedToppingIds] = useState<string[]>([]);
-  const [qty, setQty] = useState(1);
-  const [note, setNote] = useState("");
-
-  const optionSurcharge = computeOptionSurcharge(groups, selectedOptions);
-  const toppingSum = productToppings
-    .filter((tp) => selectedToppingIds.includes(tp.id))
-    .reduce((s, tp) => s + tp.price, 0);
-  const unitPrice = baseEffective + optionSurcharge + toppingSum;
-
-  function toggleTopping(id: string) {
-    setSelectedToppingIds((prev) => {
-      if (prev.includes(id)) return prev.filter((x) => x !== id);
-      if (prev.length >= 3) return [prev[1], id]; // bỏ cái chọn đầu, thêm cái mới
-      return [...prev, id];
-    });
-  }
-
-  return (
-    <>
-      <motion.div
-        initial={{ opacity: 0 }}
-        animate={{ opacity: 1 }}
-        exit={{ opacity: 0 }}
-        onClick={onClose}
-        className="fixed inset-0 z-40 bg-black/50 backdrop-blur-[2px]"
-      />
-      <motion.div
-        initial={{ y: "100%" }}
-        animate={{ y: 0 }}
-        exit={{ y: "100%" }}
-        transition={{ type: "spring", damping: 30, stiffness: 350 }}
-        className="fixed bottom-0 left-0 right-0 z-50 flex max-h-[92dvh] flex-col rounded-t-3xl bg-white shadow-[0_-8px_40px_-8px_rgba(0,0,0,0.2)]"
-      >
-        {/* Drag handle + header */}
-        <div className="shrink-0 border-b border-black/[0.06] px-4 pb-3.5 pt-3">
-          <div className="mb-3 flex justify-center">
-            <div className="h-1 w-10 rounded-full bg-black/15" />
-          </div>
-          <div className="flex items-center gap-3">
-            {product.imageUrls[0] && (
-              <div className="size-12 shrink-0 overflow-hidden rounded-2xl bg-surface-card">
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img src={product.imageUrls[0]} alt={getDisplayName(product, locale)} className="h-full w-full object-cover" loading="lazy" />
-              </div>
-            )}
-            <div className="min-w-0 flex-1">
-              <p className="text-[10px] font-semibold uppercase tracking-[0.2em] text-foreground/40">
-                {getDisplayName(product.category, locale)}
-              </p>
-              <h3 className="truncate text-sm font-bold text-foreground">{getDisplayName(product, locale)}</h3>
-            </div>
-            <button
-              type="button"
-              onClick={onClose}
-              className="flex size-8 shrink-0 items-center justify-center rounded-full bg-black/[0.06] text-foreground/60 hover:bg-black/10"
-            >
-              <X className="size-4" />
-            </button>
-          </div>
-        </div>
-
-        {/* Scrollable body */}
-        <div className="flex-1 space-y-4 overflow-y-auto overscroll-contain px-4 py-4">
-
-          {/* Options */}
-          {groups.length > 0 && (
-            <div className="space-y-3 rounded-2xl border border-black/[0.06] bg-[#f9fafb] p-4">
-              <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-foreground/40">
-                {t("options")}
-              </p>
-              {groups.map((grp) => (
-                <div key={grp.id} className="space-y-1.5">
-                  <p className="text-xs font-semibold text-foreground">
-                    {getDisplayName(grp, locale)}
-                  </p>
-                  <div className="flex flex-wrap gap-1.5">
-                    {grp.values.map((v) => {
-                      const active = selectedOptions[grp.name] === v.label;
-                      return (
-                        <button
-                          key={v.label}
-                          type="button"
-                          onClick={() => setSelectedOptions((o) => ({ ...o, [grp.name]: v.label }))}
-                          className={`rounded-full px-3 py-1 text-xs font-semibold transition-all ${active
-                            ? "bg-[#1a3c34] text-white"
-                            : "bg-white text-foreground/70 ring-1 ring-black/10 hover:ring-[#1a3c34]/30"
-                            }`}
-                        >
-                          {getValueLabel(v, locale)}
-                          {v.priceDelta > 0 && (
-                            <span className={`ml-1 ${active ? "text-white/70" : "text-foreground/40"}`}>
-                              +{formatVnd(v.priceDelta)}
-                            </span>
-                          )}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-
-          {/* Toppings */}
-          {productToppings.length > 0 && (
-            <div className="space-y-2">
-              <div className="flex items-center justify-between">
-                <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-foreground/40">
-                  {t("extra_toppings")}
-                </p>
-                <div className="flex items-center gap-2">
-                  <span className="text-[10px] font-semibold tabular-nums text-foreground/40">
-                    {selectedToppingIds.length}/3
-                  </span>
-                  {selectedToppingIds.length > 0 && (
-                    <button
-                      type="button"
-                      onClick={() => setSelectedToppingIds([])}
-                      className="text-[10px] font-semibold text-foreground/40 hover:text-foreground transition-colors"
-                    >
-                      {t("remove")}
-                    </button>
-                  )}
-                </div>
-              </div>
-              <div className="space-y-1.5 overscroll-contain rounded-2xl border border-black/[0.06] bg-[#f9fafb] p-2">
-                {productToppings.map((tp) => {
-                  const active = selectedToppingIds.includes(tp.id);
-                  return (
-                    <button
-                      key={tp.id}
-                      type="button"
-                      onClick={() => toggleTopping(tp.id)}
-                      className={`flex w-full items-center gap-3 rounded-xl border px-3 py-2.5 text-left transition-colors ${active
-                        ? "border-[#1a3c34]/30 bg-[#f0faf6]"
-                        : "border-transparent bg-white hover:border-black/[0.08]"
-                        }`}
-                    >
-                      <div className={`flex size-[18px] shrink-0 items-center justify-center rounded-full border-2 transition-colors ${active ? "border-[#1a3c34] bg-[#1a3c34]" : "border-black/20 bg-white"
-                        }`}>
-                        {active && <div className="size-[7px] rounded-full bg-white" />}
-                      </div>
-                      <span className={`flex-1 text-sm font-medium ${active ? "text-[#1a3c34]" : "text-foreground"}`}>
-                        {tp.nameTranslation?.[locale] ?? tp.name}
-                      </span>
-                      <span className={`text-sm tabular-nums ${active ? "font-semibold text-[#1a3c34]" : "text-foreground/50"}`}>
-                        +{formatVnd(tp.price)}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          )}
-
-          {/* Note */}
-          <div className="space-y-1.5">
-            <label className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-[0.18em] text-foreground/40">
-              <StickyNote className="size-3" />
-              {t("note")}
-            </label>
-            <input
-              type="text"
-              value={note}
-              onChange={(e) => setNote(e.target.value)}
-              placeholder={t("note_placeholder_table")}
-              maxLength={500}
-              className="h-10 w-full rounded-xl border border-black/[0.09] bg-white px-3.5 text-[13px] text-foreground placeholder:text-muted/60 outline-none focus:border-kun-primary focus:ring-2 focus:ring-kun-primary/20 transition"
-            />
-          </div>
-
-          {/* Price preview */}
-          <div className="flex items-center justify-between rounded-2xl bg-[#1a3c34]/[0.08] px-4 py-3">
-            <span className="text-sm font-semibold text-[#1a3c34]">{t("total")}</span>
-            <span className="text-xl font-bold tabular-nums text-[#1a3c34]">{formatVnd(unitPrice)}</span>
-          </div>
-        </div>
-
-        {/* Sticky footer */}
-        <div className="shrink-0 border-t border-black/[0.06] bg-white px-4 pb-[max(1.25rem,env(safe-area-inset-bottom))] pt-3">
-          <div className="mb-3 flex items-center justify-between gap-3">
-            <div className="inline-flex items-center rounded-full border border-black/[0.09] bg-surface-card/40">
-              <button
-                type="button"
-                onClick={() => setQty((q) => Math.max(1, q - 1))}
-                disabled={qty <= 1}
-                className="flex size-10 items-center justify-center rounded-full text-foreground transition hover:bg-black/[0.06] disabled:opacity-40"
-              >
-                <Minus className="size-4" />
-              </button>
-              <span className="w-10 text-center text-sm font-bold tabular-nums">{qty}</span>
-              <button
-                type="button"
-                onClick={() => setQty((q) => q + 1)}
-                className="flex size-10 items-center justify-center rounded-full text-foreground transition hover:bg-black/[0.06]"
-              >
-                <Plus className="size-4" />
-              </button>
-            </div>
-            <div className="text-right">
-              <p className="text-[10px] text-muted">{qty > 1 ? `× ${qty}` : ""}</p>
-              <p className="text-lg font-black tabular-nums text-[#1a3c34]">{formatVnd(unitPrice * qty)}</p>
-            </div>
-          </div>
-          <button
-            type="button"
-            onClick={() => {
-              onAdd({ product, quantity: qty, selectedOptions, selectedToppingIds, unitPrice, note });
-              onClose();
-            }}
-            className="flex h-13 w-full items-center justify-center gap-2 rounded-full bg-[#1a3c34] text-base font-semibold text-white shadow-[0_4px_20px_-4px_rgba(26,60,52,0.45)] transition hover:opacity-90 active:scale-[0.98]"
-          >
-            <ShoppingBag className="size-5" />
-            {t("add_to_cart")}
-          </button>
-        </div>
-      </motion.div>
-    </>
-  );
-}
 
 // ── Order Basket Sheet ────────────────────────────────────────────────────────
 
@@ -1194,16 +938,24 @@ export function TableLandingShell({ tableId }: { tableId: string }) {
         )}
       </AnimatePresence>
 
-      {/* Product pick modal */}
-      <AnimatePresence>
-        {pickingProduct && (
-          <ProductPickModal
-            product={pickingProduct}
-            onAdd={addToBasket}
-            onClose={() => setPickingProduct(null)}
-          />
-        )}
-      </AnimatePresence>
+      <ProductQuickAddModal
+        product={pickingProduct}
+        open={!!pickingProduct}
+        onClose={() => setPickingProduct(null)}
+        confirmLabel={t("add_to_cart")}
+        notePlaceholder={t("note_placeholder_table")}
+        onGroupConfirm={(value, { unitPrice }) => {
+          if (!pickingProduct) return;
+          addToBasket({
+            product: pickingProduct,
+            quantity: value.quantity,
+            selectedOptions: value.selectedOptions,
+            selectedToppingIds: value.toppings.map((tp) => tp.toppingId),
+            unitPrice,
+            note: value.note ?? "",
+          });
+        }}
+      />
 
       {/* Basket sheet */}
       <AnimatePresence>
