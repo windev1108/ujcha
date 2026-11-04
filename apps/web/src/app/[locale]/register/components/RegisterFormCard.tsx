@@ -18,6 +18,7 @@ import { useTranslations } from "next-intl";
 import { useOtpCountdown } from "@/hooks/useOtpCountDown";
 import { useReferrerLookupQuery } from "@/services/referral/hooks";
 import { parseApiError } from "@/lib/api-error";
+import { OtpDeliveryStatus } from "@/components/auth/OtpDeliveryStatus";
 
 
 /** Người giới thiệu = SĐT trong link mời (?ref=), hoặc khách tự nhập SĐT người đã mời mình. */
@@ -415,6 +416,7 @@ function RegisterContent() {
             <div className="space-y-3">
               <label className="block text-center text-xs font-semibold text-foreground/60">{t("enter_otp_label")}</label>
               <OtpBoxInput value={otp} onChange={setOtp} autoFocus />
+              <OtpDeliveryStatus smsLogId={sendOtp.data?.smsLogId} />
             </div>
 
             {sendOtpErrorText && (

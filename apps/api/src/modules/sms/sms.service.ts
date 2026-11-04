@@ -269,4 +269,12 @@ export class SmsService {
       Number.isFinite(n) && n > 0 ? n : OTP_DEFAULTS.EXPIRES_MINUTES;
     return minutes * 60_000;
   }
+
+  async getStatus(id: string) {
+    const log = await this.prisma.smsLog.findUnique({
+      where: { id },
+      select: { status: true },
+    });
+    return { status: log?.status ?? 'unknown' };
+  }
 }

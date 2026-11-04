@@ -1516,7 +1516,8 @@
   "collect_progress_people": "{paid}/{total} people",
   "collect_all_done": "Everyone has paid 🎉",
   "collect_share_cta": "Send link to group",
-  "collect_share_text": "UjCha group order: open the link, tap your name and scan the QR.",  "collect_share_text_sheet": "UjCha group order: open the sheet, tap \"Open QR\" on your row to pay, then tick \"Paid\".",
+  "collect_share_text": "UjCha group order: open the link, tap your name and scan the QR.",
+  "collect_share_text_sheet": "UjCha group order: open the sheet, tap \"Open QR\" on your row to pay, then tick \"Paid\".",
   "collect_download_excel": "Download Excel",
   "collect_sheet_eyebrow": "Tracking sheet",
   "collect_sheet_title": "Payment sheet on Google Sheets",
@@ -1661,5 +1662,10 @@
   "ref_lookup_checking": "Checking phone number…",
   "ref_lookup_found": "Referred by: {name}",
   "ref_lookup_not_found": "No UjCha account found with this number.",
-  "ref_lookup_rate_limited": "Too many checks — please try again in a few minutes."
+  "ref_lookup_rate_limited": "Too many checks — please try again in a few minutes.",
+  "otp_status_queued": "Preparing to send your code…",
+  "otp_status_sent": "Sent, waiting for it to reach your phone",
+  "otp_status_delivered": "Message delivered! Enter the 6-digit code",
+  "otp_status_failed": "Failed to send the message. Please tap \"Resend code\"",
+  "otp_status_patience": "SMS can take 1–2 minutes due to carrier delays. Please wait, avoid resending, and keep this page open. Your code is valid from the moment the message is sent."
 }

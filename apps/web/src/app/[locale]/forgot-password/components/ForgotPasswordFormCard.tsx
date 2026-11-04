@@ -15,14 +15,7 @@ import { getApiError, localizeError, RESEND_COOLDOWN_SECONDS } from "@/lib/auth-
 import { useOtpCountdown } from "@/hooks/useOtpCountDown";
 import { PhoneInput, usePhoneCountry } from "@/components/auth/PhoneInput";
 import { formatPhone, phoneFromInput } from "@/lib/phone";
-
-function resolveApiError(e: unknown, t: (key: string) => string, fallback: string): string {
-  const err = e as { response?: { data?: { message?: string; code?: string } }; message?: string };
-  const code = err.response?.data?.code;
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  if (code) return t(code as any);
-  return err.response?.data?.message ?? err.message ?? fallback;
-}
+import { OtpDeliveryStatus } from "@/components/auth/OtpDeliveryStatus";
 
 type Step = "phone" | "otp" | "success";
 
@@ -102,7 +95,7 @@ function ForgotPasswordContent() {
     if (!normalizedPhone) return;
     if (await requestOtp()) setStep("otp");
   };
-
+console.log({sendOtp})
   const handleResend = async () => {
     setOtp("");
     resetPassword.reset();
@@ -199,6 +192,7 @@ function ForgotPasswordContent() {
             <div className="space-y-2">
               <label className="block text-center text-xs font-semibold text-foreground/60">{t("otp_label")}</label>
               <OtpBoxInput value={otp} onChange={setOtp} autoFocus />
+              <OtpDeliveryStatus smsLogId={sendOtp.data?.smsLogId} />
             </div>
 
             {/* New password */}

@@ -51,7 +51,7 @@ export class AuthController {
   constructor(
     private readonly authService: AuthService,
     private readonly userService: UserService,
-  ) {}
+  ) { }
 
   @Post('send-otp')
   @HttpCode(200)
@@ -59,8 +59,12 @@ export class AuthController {
   @ApiResponse({ status: 200, description: 'Đã chấp nhận yêu cầu' })
   async sendOtp(@Body() dto: SendOtpDto, @Req() req: Request) {
     const ip = getClientIp(req);
-    await this.authService.sendOtp(dto.phone, ip, dto.purpose);
-    return { message: 'OK' };
+    const { smsLogId } = await this.authService.sendOtp(
+      dto.phone,
+      ip,
+      dto.purpose,
+    );
+    return { message: 'OK', smsLogId };
   }
 
   @Post('register')

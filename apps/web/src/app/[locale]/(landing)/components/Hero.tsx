@@ -1,13 +1,15 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
-import { AnimatePresence, motion, useMotionValue, useReducedMotion, useSpring, useTransform } from "motion/react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { AnimatePresence, motion, useInView, useMotionValue, useReducedMotion, useSpring, useTransform } from "motion/react";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowRight, ArrowUpRight, Truck, Users } from "lucide-react";
 import { useLocale, useTranslations } from "next-intl";
 import { Link } from "@/i18n/navigation";
 import { ROUTES } from "@/lib/routes";
 import { fetchGroupOrderConfig } from "@/services/group-order/api";
+import { useFinePointer } from "@/hooks/useFinePointer";
+import Image from "next/image";
 
 export interface FigurineSlide {
   src: string;
@@ -66,12 +68,17 @@ const GRAIN_SVG_URI = `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2
 
 /** Lớp kính dùng chung: nền mờ + viền sáng mảnh phía trên như mép kính bắt sáng. */
 const GLASS =
-  "bg-white/[0.08] backdrop-blur-2xl ring-1 ring-inset ring-white/15 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.28),0_30px_80px_-30px_rgba(0,0,0,0.55)]";
+  "bg-white/[0.12] ring-1 ring-inset ring-white/15 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.28)] lg:bg-white/[0.08] lg:backdrop-blur-xl lg:shadow-[inset_0_1px_0_0_rgba(255,255,255,0.28),0_30px_80px_-30px_rgba(0,0,0,0.55)]";
 
 export default function HeroSection() {
   const t = useTranslations();
   const locale = useLocale();
   const reduceMotion = useReducedMotion();
+  const finePointer = useFinePointer();
+  const rich = finePointer && !reduceMotion; // parallax  3D chỉ cho chuột
+  const sectionRef = useRef<HTMLElement>(null);
+  const inView = useInView(sectionRef, { amount: 0.3 });
+  const touchStart = useRef<[number, number] | null>(null);
   const [index, setIndex] = useState(0);
   const [paused, setPaused] = useState(false);
   const barRefs = useRef<Array<HTMLSpanElement | null>>([]);
@@ -100,19 +107,23 @@ export default function HeroSection() {
     setIndex(((i % N) + N) % N);
   }, []);
 
-  // Thanh tiến trình cập nhật trực tiếp qua ref để không render lại mỗi khung hình.
   useEffect(() => {
-    let raf = 0;
-    let last = performance.now();
-    const tick = (now: number) => {
-      const dt = now - last;
-      last = now;
-      if (!paused) elapsedRef.current += dt;
+    const paint = () => {
       const p = Math.min(1, elapsedRef.current / INTERVAL_MS);
       barRefs.current.forEach((el, i) => {
         if (el) el.style.transform = `scaleX(${i < index ? 1 : i === index ? p : 0})`;
       });
-      if (p >= 1) {
+      return p;
+    };
+    paint();
+    if (paused || !inView) return;
+
+    let raf = 0;
+    let last = performance.now();
+    const tick = (now: number) => {
+      elapsedRef.current += Math.min(now - last, 100); // tab nền quay lại không bị nhảy slide
+      last = now;
+      if (paint() >= 1) {
         elapsedRef.current = 0;
         setIndex((v) => (v + 1) % N);
         return;
@@ -121,7 +132,7 @@ export default function HeroSection() {
     };
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
-  }, [index, paused]);
+  }, [index, paused, inView]);
 
   useEffect(() => {
     SLIDES.forEach((s) => {
@@ -137,14 +148,24 @@ export default function HeroSection() {
   return (
     <section
       id="hero-section"
-      onMouseEnter={() => setPaused(true)}
-      onMouseLeave={() => {
+      ref={sectionRef}
+      onPointerEnter={(e) => { if (e.pointerType === "mouse") setPaused(true); }}
+      onPointerLeave={() => {
         setPaused(false);
         px.set(0);
         py.set(0);
       }}
+      onTouchStart={(e) => { touchStart.current = [e.touches[0].clientX, e.touches[0].clientY]; }}
+      onTouchEnd={(e) => {
+        const s = touchStart.current;
+        touchStart.current = null;
+        if (!s) return;
+        const dx = e.changedTouches[0].clientX - s[0];
+        const dy = e.changedTouches[0].clientY - s[1];
+        if (Math.abs(dx) > 48 && Math.abs(dx) > Math.abs(dy) * 1.5) goTo(index(dx < 0 ? 1 : -1));
+      }}
       onMouseMove={(e) => {
-        if (reduceMotion) return;
+        if (!rich) return;
         const r = e.currentTarget.getBoundingClientRect();
         px.set(((e.clientX - r.left) / r.width - 0.5) * 2);
         py.set(((e.clientY - r.top) / r.height - 0.5) * 2);
@@ -159,19 +180,19 @@ export default function HeroSection() {
     >
       {/* Nền: mảng màu mờ đổi theo slide để lớp kính phía trên có thứ để "bắt" */}
       <div aria-hidden className="pointer-events-none absolute inset-0">
-        <motion.div
-          className="absolute -right-[10%] top-[-10%] size-[44rem] rounded-full blur-[120px]"
-          animate={{ backgroundColor: slide.glow, opacity: 0.45 }}
-          transition={{ duration: 0.9 }}
-        />
-        <motion.div
-          className="absolute -left-[15%] bottom-[-25%] size-[36rem] rounded-full blur-[120px]"
-          animate={{ backgroundColor: slide.glow, opacity: 0.22 }}
-          transition={{ duration: 0.9 }}
-        />
-        <div className="absolute left-[30%] top-[40%] size-[22rem] rounded-full bg-[#99d6b3]/15 blur-[100px]" />
+        {SLIDES.map((s, i) => (
+          <div
+            key={s.slug}
+            className="absolute inset-0 transition-opacity duration-700 will-change-[opacity]"
+            style={{
+              opacity: i === index ? 1 : 0,
+              background: `radial-gradient(44rem circle at 90% 0%, ${s.glow}73, transparent 70%), radial-gradient(36rem circle at 0% 100%, ${s.glow}38, transparent 70%)`,
+            }}
+          />
+        ))}
+        <div className="absolute inset-0" style={{ background: "radial-gradient(22rem circle at 40% 50%, #99d6b326, transparent 70%)" }} />
         <div className="absolute inset-x-0 bottom-0 h-48 bg-gradient-to-t from-black/35 to-transparent" />
-        <div className="absolute inset-0 opacity-40 mix-blend-overlay" style={{ backgroundImage: GRAIN_SVG_URI, backgroundSize: "200px 200px" }} />
+        <div className="absolute inset-0 hidden opacity-40 mix-blend-overlay lg:block" style={{ backgroundImage: GRAIN_SVG_URI, backgroundSize: "200px 200px" }} />
       </div>
 
       {/* Chữ chìm khổng lồ */}
@@ -191,10 +212,10 @@ export default function HeroSection() {
 
       <div className="relative mx-auto grid max-w-[72rem] items-center gap-10 px-5 pb-12 pt-24 lg:min-h-[min(100svh,940px)] lg:grid-cols-[1fr_1fr] lg:gap-12 lg:px-8 lg:pb-16 xl:max-w-[84rem] 2xl:max-w-[96rem]">
         {/* ── Sân khấu: thẻ kính, ly nước nhô ra khỏi mép trên ── */}
-        <div className="relative order-1 mx-auto w-full max-w-[340px] [perspective:1200px] sm:max-w-[420px] lg:order-2 lg:max-w-[500px] 2xl:max-w-[580px]">
+        <div className="relative order-1 mx-auto w-full max-w-[270px] sm:max-w-[420px] lg:order-2 lg:max-w-[500px] lg:[perspective:1200px] 2xl:max-w-[580px]">
           <motion.div
             className="relative aspect-[4/5]"
-            style={reduceMotion ? undefined : { rotateX: cardRotX, rotateY: cardRotY, transformStyle: "preserve-3d" }}
+            style={rich ? { rotateX: cardRotX, rotateY: cardRotY, transformStyle: "preserve-3d" } : undefined}
           >
             <div className={`absolute inset-x-0 bottom-0 top-[24%] overflow-hidden rounded-[2rem] ${GLASS}`}>
               <div aria-hidden className="absolute inset-0 bg-gradient-to-br from-white/20 via-white/[0.04] to-transparent" />
@@ -233,21 +254,22 @@ export default function HeroSection() {
               <motion.div
                 key={`glow-${slide.src}`}
                 aria-hidden
-                className="pointer-events-none absolute inset-x-[15%] top-[6%] h-[55%]"
+                className="pointer-events-none absolute inset-x-[8%] top-[2%] h-[60%]"
+                style={{ background: `radial-gradient(closest-side, ${slide.glow}99, transparent)` }}
                 initial={{ opacity: 0 }}
                 animate={{ opacity: 0.6 }}
                 exit={{ opacity: 0 }}
                 transition={{ duration: 0.8 }}
               >
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img src={slide.src} alt="" className="size-full scale-110 object-contain blur-3xl saturate-150" />
               </motion.div>
             </AnimatePresence>
 
             <motion.div
               className="absolute inset-x-[10%] top-[-4%] bottom-[34%]"
-              style={reduceMotion ? undefined : { x: productX, y: productY, translateZ: 60 }}
+              style={rich ? { x: productX, y: productY, translateZ: 60 } : undefined}
             >
+              <div aria-hidden className="absolute inset-x-[18%] bottom-[2%] h-8 bg-[radial-gradient(closest-side,rgba(0,0,0,0.5),transparent)]" />
+              <Image src={SLIDES[(index + 1) % N].src} alt="" fill sizes="(min-width:1024px) 500px, 270px" aria-hidden className="pointer-events-none opacity-0" />
               <AnimatePresence mode="popLayout" initial={false}>
                 <motion.div
                   key={slide.src}
@@ -258,16 +280,18 @@ export default function HeroSection() {
                   transition={{ duration: 0.7, ease: EASE }}
                 >
                   <motion.div
-                    className="size-full"
-                    animate={reduceMotion ? undefined : { y: [0, -10, 0] }}
-                    transition={reduceMotion ? undefined : { duration: 5, ease: "easeInOut", repeat: Infinity }}
+                    className="relative size-full"
+                    animate={reduceMotion || !inView ? undefined : { y: [0, -10, 0] }}
+                    transition={reduceMotion || !inView ? undefined : { duration: 5, ease: "easeInOut", repeat: Infinity }}
                   >
-                    {/* eslint-disable-next-line @next/next/no-img-element -- ảnh PNG tách nền, cần giữ nguyên tỉ lệ */}
-                    <img
+                    <Image
                       src={slide.src}
                       alt={slide.name}
-                      className="size-full select-none object-contain drop-shadow-[0_40px_50px_rgba(0,0,0,0.5)]"
+                      fill
+                      priority={index === 0}
+                      sizes="(min-width:1024px) 500px, 270px"
                       draggable={false}
+                      className="select-none object-contain"
                     />
                   </motion.div>
                 </motion.div>
@@ -290,7 +314,7 @@ export default function HeroSection() {
             {groupMax !== null ? (
               <Link
                 href={ROUTES.GROUP_ORDERS}
-                className={`absolute -right-3 top-[44%] flex items-center gap-2.5 rounded-2xl py-2 pl-2 pr-3.5 text-white transition-transform hover:-translate-y-0.5 sm:-right-8 ${GLASS}`}
+                className={`absolute -right-3 top-[44%] hidden items-center gap-2.5 rounded-2xl py-2 pl-2 pr-3.5 text-white transition-transform hover:-translate-y-0.5 sm:-right-8 ${GLASS}`}
               >
                 <span className="flex size-8 items-center justify-center rounded-xl bg-[#99d6b3] text-[#1a3c34]"><Users className="size-4" /></span>
                 <span className="leading-tight">
@@ -299,7 +323,7 @@ export default function HeroSection() {
                 </span>
               </Link>
             ) : (
-              <span className={`absolute -right-3 top-[44%] flex items-center gap-2 rounded-full px-3.5 py-2 text-xs font-semibold text-white sm:-right-8 ${GLASS}`}>
+              <span className={`absolute -right-3 top-[44%] hidden items-center gap-2 rounded-full px-3.5 py-2 text-xs font-semibold text-white sm:-right-8 ${GLASS}`}>
                 <Truck className="size-4 text-[#99d6b3]" /> {t("hero_delivery_chip")}
               </span>
             )}
@@ -393,7 +417,7 @@ export default function HeroSection() {
                 >
                   <span className="relative size-10 shrink-0">
                     {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img src={s.src} alt="" className={`size-full object-contain transition-transform duration-500 ${active ? "scale-110" : "scale-95 opacity-70"}`} />
+                    <Image src={s.src} alt="" fill sizes="40px" className={`object-contain transition-transform duration-500 ${active ? "scale-110" : "scale-95 opacity-70"}`} />
                   </span>
                   <span className={`hidden min-w-0 truncate text-xs font-semibold sm:block ${active ? "text-white" : "text-white/55"}`}>
                     {s.name}
@@ -403,7 +427,7 @@ export default function HeroSection() {
                       ref={(el) => {
                         barRefs.current[i] = el;
                       }}
-                      className="absolute inset-0 origin-left rounded-full bg-white/80"
+                      className="absolute inset-0 origin-left rounded-full bg-white/80 will-change-transform"
                       style={{ transform: `scaleX(${i < index ? 1 : 0})` }}
                     />
                   </span>
@@ -412,7 +436,7 @@ export default function HeroSection() {
             })}
           </motion.div>
         </div>
-      </div>
-    </section>
+      </div >
+    </section >
   );
 }

@@ -65,7 +65,7 @@ export class AuthService {
     phone: string,
     requestIp: string,
     purpose: 'register' | 'reset' = 'register',
-  ): Promise<void> {
+  ): Promise<{ smsLogId: string }> {
     const user = await this.userService.findByPhone(phone);
 
     if (purpose === 'register' && user) {
@@ -82,7 +82,7 @@ export class AuthService {
     }
 
     const { code, otpId } = await this.otpService.generateOtp(phone, requestIp);
-    const { ok } = await this.smsService.sendOtp(phone, code, otpId);
+    const { ok, logId } = await this.smsService.sendOtp(phone, code, otpId);
     if (!ok) {
       await this.otpService.releaseCooldown(phone);
       throw new BadGatewayException({
@@ -90,6 +90,7 @@ export class AuthService {
         code: 'SMS_SEND_FAILED',
       });
     }
+    return { smsLogId: logId };
   }
 
   /**

@@ -1,8 +1,14 @@
 import { api } from "@/config/server";
 import type { AuthTokensResponse, SessionDevice } from "./types";
 
-export async function postSendOtp(body: { phone: string; countryCode?: string; purpose?: 'register' | 'reset' }): Promise<void> {
-  await api.post("/auth/send-otp", body);
+export async function postSendOtp(body: { phone: string; countryCode?: string; purpose?: 'register' | 'reset' }): Promise<{ smsLogId?: string }> {
+  const { data } = await api.post<{ smsLogId?: string }>("/auth/send-otp", body);
+  return data;
+}
+
+export async function getSmsStatus(id: string): Promise<{ status: string }> {
+  const { data } = await api.get<{ status: string }>(`/sms/status/${id}`);
+  return data;
 }
 
 export async function postRegister(body: {

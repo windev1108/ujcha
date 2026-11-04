@@ -1661,5 +1661,10 @@
   "ref_lookup_checking": "Đang kiểm tra số điện thoại…",
   "ref_lookup_found": "Người giới thiệu: {name}",
   "ref_lookup_not_found": "Không tìm thấy tài khoản UjCha với số này.",
-  "ref_lookup_rate_limited": "Bạn kiểm tra quá nhiều lần, vui lòng thử lại sau ít phút."
+  "ref_lookup_rate_limited": "Bạn kiểm tra quá nhiều lần, vui lòng thử lại sau ít phút.",
+  "otp_status_queued": "Đang chuẩn bị gửi mã…",
+  "otp_status_sent": "Đã gửi, đang chờ tin nhắn tới máy bạn",
+  "otp_status_delivered": "Tin nhắn đã tới! Hãy nhập mã gồm 6 số",
+  "otp_status_failed": "Gửi tin nhắn thất bại. Vui lòng bấm \"Gửi lại mã\"",
+  "otp_status_patience": "Tin nhắn có thể mất 1–2 phút do nhà mạng. Vui lòng kiên nhẫn chờ, đừng bấm gửi lại và đừng đóng trang này. Mã sẽ có hiệu lực kể từ lúc tin nhắn được gửi đi."
 }
