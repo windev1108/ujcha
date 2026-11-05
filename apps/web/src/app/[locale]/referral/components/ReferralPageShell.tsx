@@ -660,6 +660,7 @@ export function ReferralPageShell() {
   const accessToken = useAuthStore((s) => s.accessToken);
   const { data: profile, isLoading: profileLoading } = useProfileQuery();
   const { data: stats, isLoading: statsLoading } = useReferralStatsQuery();
+  const { data: publicCfg } = useReferralPublicConfigQuery();
   const { data: claimedTiers = [] } = useClaimedMilestonesQuery();
   const claimMutation = useClaimMilestoneMutation();
   const [claimingTier, setClaimingTier] = useState<MilestoneTierId | null>(null);
@@ -668,7 +669,7 @@ export function ReferralPageShell() {
   const pointsEarned = stats?.pointsEarned ?? 0;
   const successfulReferrals = stats?.successfulReferrals ?? 0;
   const rewardsToday = stats?.rewardsToday ?? 0;
-  const cfg = stats?.programConfig ?? null;
+  const cfg = publicCfg ?? stats?.programConfig ?? null;
   const tiers = buildTiers(cfg);
   const currentTier = getCurrentTier(successfulReferrals, tiers);
   const isLoading = accessToken && (profileLoading || statsLoading);
@@ -735,7 +736,6 @@ export function ReferralPageShell() {
             </p>
           </motion.div>
 
-          {accessToken && (
             <motion.div
               initial={{ opacity: 0, y: 10 }}
               animate={{ opacity: 1, y: 0 }}
@@ -754,9 +754,8 @@ export function ReferralPageShell() {
                 </>
               )}
             </motion.div>
-          )}
 
-          {accessToken && currentTier && !isLoading && (
+        {currentTier && !isLoading && (
             <motion.div
               initial={{ opacity: 0, scale: 0.9 }}
               animate={{ opacity: 1, scale: 1 }}
@@ -821,7 +820,7 @@ export function ReferralPageShell() {
             )}
 
             {/* Milestone track */}
-            {accessToken && !statsLoading && (
+           {!isLoading && (
               <motion.div initial={{ opacity: 0, y: 14 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.12 }}>
                 <MilestoneTrack successfulReferrals={successfulReferrals} tiers={tiers} />
               </motion.div>
