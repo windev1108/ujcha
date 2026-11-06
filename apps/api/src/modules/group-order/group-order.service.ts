@@ -268,10 +268,10 @@ export class GroupOrderService {
     const pricing = snapshot
       ? withSharedGroupDiscount(snapshot)
       : await this.computePricing(
-          go,
-          undefined,
-          go.order ? Number(go.order.discountAmount) : undefined,
-        );
+        go,
+        undefined,
+        go.order ? Number(go.order.discountAmount) : undefined,
+      );
     const byParticipant = new Map(pricing.participants.map((r) => [r.participantId, r]));
 
     return {
@@ -912,7 +912,7 @@ export class GroupOrderService {
           await this.prisma.groupOrderParticipant.update({
             where: { id: host.id },
             data: {
-              paymentQrToken: randomUUID(),
+              paymentQrToken: await this.allocParticipantQrToken(),
               paymentType: 'bank_transfer',
             } as any,
           });
@@ -924,7 +924,7 @@ export class GroupOrderService {
           await this.prisma.groupOrderParticipant.update({
             where: { id: p.id },
             data: {
-              paymentQrToken: randomUUID(),
+              paymentQrToken: await this.allocParticipantQrToken(),
               paymentType: 'bank_transfer',
             } as any,
           });
@@ -1020,7 +1020,7 @@ export class GroupOrderService {
     if (!(participant as any).paymentQrToken) {
       await this.prisma.groupOrderParticipant.update({
         where: { id: participant.id },
-        data: { paymentQrToken: randomUUID() } as any,
+        data: { paymentQrToken: await this.allocParticipantQrToken() } as any,
       });
     }
 
@@ -1057,7 +1057,7 @@ export class GroupOrderService {
     };
 
     if (paymentType === 'bank_transfer') {
-      updateData.paymentQrToken = randomUUID();
+      updateData.paymentQrToken = await this.allocParticipantQrToken();
     }
 
     await this.prisma.groupOrderParticipant.update({
@@ -1825,6 +1825,26 @@ export class GroupOrderService {
     );
     await Promise.allSettled(
       groupIds.map((id) => this.chatService.closeRoomForGroupOrder(id)),
+    );
+  }
+
+  private async allocParticipantQrToken(): Promise<string> {
+    for (let attempt = 0; attempt < 10; attempt++) {
+      const token = `UJCHA-${randomBytes(4).toString('hex').toUpperCase()}`;
+      const [p, o] = await Promise.all([
+        this.prisma.groupOrderParticipant.findFirst({
+          where: { paymentQrToken: token },
+          select: { id: true },
+        }),
+        this.prisma.order.findUnique({
+          where: { paymentCode: token },
+          select: { id: true },
+        }),
+      ]);
+      if (!p && !o) return token;
+    }
+    throw new InternalServerErrorException(
+      'Could not generate unique payment QR token.',
     );
   }
 }
