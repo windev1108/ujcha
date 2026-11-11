@@ -30,6 +30,8 @@ import { StoreClosedDialog } from "@/components/common/StoreClosedDialog";
 import { usePublicPointConfigQuery } from "@/services/point/hooks";
 import { PointsSection } from "./PointsSection";
 import { useReorderStore } from "@/store/reorder-store";
+import { cartItemFreeFlags, FreeFlags, PromoChannel } from "@/lib/free-upgrade";
+import { useFreeUpgradePreview } from "@/services/free-upgrade/hooks";
 
 function formatVnd(amount: number) {
   return new Intl.NumberFormat("vi-VN").format(Math.round(amount)) + "đ";
@@ -192,7 +194,19 @@ export function CheckoutPageShell() {
       }, 0),
     [items],
   );
-
+  const promoChannel: PromoChannel =
+    tab === CHECKOUT_TAB.TABLE ? "table" : tab === CHECKOUT_TAB.PICKUP ? "pickup" : "delivery";
+  const freeUp = useFreeUpgradePreview(items, promoChannel);
+  const freeFlags = useMemo(() => {
+    const map = new Map<string, FreeFlags>();
+    const promos = freeUp.promo ? [freeUp.promo] : [];
+    for (const it of items) {
+      map.set(it.id, cartItemFreeFlags(it, promos, freeUp.perLine.get(it.id) ?? 0));
+    }
+    return map;
+  }, [items, freeUp]);
+  // API tính điểm trên tiền hàng sau ưu đãi nên phần xem trước cũng phải vậy.
+  const discountedSubtotal = Math.max(0, subtotal - freeUp.total);
   const isDelivery = tab === CHECKOUT_TAB.DELIVERY;
   // Guests always use "new address" form for delivery
   const isNewAddress = isGuest || selectedAddressId === "__new__" || effectiveSavedAddresses.length === 0;
@@ -228,9 +242,9 @@ export function CheckoutPageShell() {
 
   const maxUsablePoints = useMemo(() => {
     if (!pointConfig || pointConfig.pointRate <= 0) return pointBalance;
-    const maxMoney = subtotal * (pointConfig.maxUsagePercent / 100);
+    const maxMoney = discountedSubtotal * (pointConfig.maxUsagePercent / 100);
     return Math.max(0, Math.min(pointBalance, Math.floor(maxMoney / pointConfig.pointRate)));
-  }, [pointConfig, subtotal, pointBalance]);
+  }, [pointConfig, discountedSubtotal, pointBalance]);
 
   // Clamp lại nếu subtotal/pointBalance thay đổi làm pointsToUse hiện tại vượt mức cho phép
   useEffect(() => {
@@ -238,14 +252,14 @@ export function CheckoutPageShell() {
   }, [maxUsablePoints]);
 
   const meetsMinOrderToSpend =
-    !pointConfig || subtotal >= pointConfig.minOrderAmountToSpend;
+    !pointConfig || discountedSubtotal >= pointConfig.minOrderAmountToSpend;
 
   const estimatedPointDiscount = useMemo(() => {
     if (isGuest || !pointConfig || pointsToUse <= 0 || !meetsMinOrderToSpend) return 0;
     return Math.min(pointsToUse, maxUsablePoints) * pointConfig.pointRate;
   }, [isGuest, pointConfig, pointsToUse, maxUsablePoints, meetsMinOrderToSpend]);
 
-  const total = Math.max(0, subtotal - estimatedPointDiscount + shippingFee);
+  const total = Math.max(0, discountedSubtotal - estimatedPointDiscount + shippingFee);
 
   // Chỉ gửi khi member, có nhập point > 0, và đơn đủ điều kiện tối thiểu để dùng điểm
   const pointsToSend =
@@ -364,6 +378,7 @@ export function CheckoutPageShell() {
           toppingId: t.toppingId,
           nameTranslation: t.topping.nameTranslation,
         })),
+        freePick: item.freePick ?? undefined,
         ...(Object.keys(optionTranslations).length > 0 ? { optionTranslations } : {}),
         ...(item.note?.trim() ? { note: item.note.trim() } : {}),
       };
@@ -460,7 +475,7 @@ export function CheckoutPageShell() {
       }
 
       if (isReorderMode) {
-        suppressReorderFallbackRef.current = true; 
+        suppressReorderFallbackRef.current = true;
         clearReorderItems();
       }
 
@@ -563,6 +578,10 @@ export function CheckoutPageShell() {
               isSuccess={false}
               isAddressInvalid={!hasValidDeliveryAddress}
               errorMessage={orderError}
+              freeDiscount={freeUp.total}
+              freeLabel={freeUp.promo?.name}
+              freeByItem={freeUp.perLine}
+              freeFlags={freeFlags}
               onSubmit={() => void handleSubmitOrder()}
             />
           </div>

@@ -939,6 +939,7 @@ export function TableLandingShell({ tableId }: { tableId: string }) {
       </AnimatePresence>
 
       <ProductQuickAddModal
+        promoChannel="table"
         product={pickingProduct}
         open={!!pickingProduct}
         onClose={() => setPickingProduct(null)}

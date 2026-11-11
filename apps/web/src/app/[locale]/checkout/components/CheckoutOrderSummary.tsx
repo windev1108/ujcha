@@ -2,7 +2,7 @@
 
 import { Button, Card, CardContent } from "@heroui/react";
 import { motion } from "motion/react";
-import { AlertCircle, ArrowRight, BikeIcon, CheckCircle2, CloudRainWindIcon, Loader2, Navigation, Printer } from "lucide-react";
+import { AlertCircle, ArrowRight, BikeIcon, CheckCircle2, CloudRainWindIcon, Gift, Loader2, Navigation, Printer } from "lucide-react";
 import { ShippingFeeTooltip } from "@/components/common/ShippingFeeTooltip";
 import { usePublicShippingConfigQuery } from "@/services/shipping/hooks";
 import Image from "next/image";
@@ -15,6 +15,7 @@ import { getDisplayName } from "@/lib/product-name";
 import type { ApiCartItem } from "@/services/cart/types";
 import { normalizeOptionGroups, computeOptionSurcharge } from "@/lib/product-options";
 import { ItemOptionsDisplay } from "@/components/cart/ItemOptionsDisplay";
+import { FreeFlags } from "@/lib/free-upgrade";
 
 function formatVnd(amount: number) {
   return new Intl.NumberFormat("vi-VN").format(Math.round(amount)) + "đ";
@@ -40,6 +41,10 @@ type Props = {
   isExpired?: boolean;
   isAddressInvalid?: boolean;
   errorMessage?: string | null;
+  freeDiscount?: number;
+  freeLabel?: string;
+  freeByItem?: Map<string, number>;
+  freeFlags?: Map<string, FreeFlags>;
   onSubmit: () => void;
   onPrint?: () => void;
 };
@@ -60,7 +65,6 @@ export function CheckoutOrderSummary({
   discount,
   pointDiscount,
   shippingFee,
-  shippingIsFree,
   shippingIsOutOfRange,
   shippingIsDisabled,
   distanceKm,
@@ -74,6 +78,10 @@ export function CheckoutOrderSummary({
   isExpired,
   isAddressInvalid,
   errorMessage,
+  freeByItem,
+  freeFlags,
+  freeDiscount = 0,
+  freeLabel,
   onSubmit,
   onPrint,
 }: Props) {
@@ -113,6 +121,7 @@ export function CheckoutOrderSummary({
               );
               const unitPrice = discountedBase + optionSurcharge + toppingTotal;
               const lineTotal = unitPrice * item.quantity;
+              const saved = freeByItem?.get(item.id) ?? 0;
 
               return (
                 <motion.li
@@ -157,20 +166,24 @@ export function CheckoutOrderSummary({
                               -{item.product.discountPercent}%
                             </span>
                           )}
-                          <p className="text-sm font-bold tabular-nums text-kun-primary">{formatVnd(lineTotal)}</p>
+                          <p className="text-sm font-bold tabular-nums text-kun-primary">{formatVnd(lineTotal - saved)}</p>
                         </div>
-                        {item.product.discountPercent > 0 && (
-                          <p className="text-xs text-muted line-through tabular-nums">
-                            {formatVnd(base * item.quantity)}
-                          </p>
+                        {saved > 0 ? (
+                          <p className="text-xs text-muted line-through tabular-nums">{formatVnd(lineTotal)}</p>
+                        ) : (
+                          item.product.discountPercent > 0 && (
+                            <p className="text-xs text-muted line-through tabular-nums">{formatVnd(base * item.quantity)}</p>
+                          )
                         )}
-
                       </div>
                     </div>
                     <p className="mt-0.5 text-xs text-foreground/50">
                       {getDisplayName(item.product.category, locale)}
                     </p>
-                    <ItemOptionsDisplay item={{ product: item.product, selectedOptions: item.selectedOptions, toppings: item.toppings, note: item.note }} />
+                    <ItemOptionsDisplay
+                      item={{ product: item.product, selectedOptions: item.selectedOptions, toppings: item.toppings, note: item.note }}
+                      free={freeFlags?.get(item.id)}
+                    />
 
                   </div>
                 </motion.li>
@@ -183,6 +196,15 @@ export function CheckoutOrderSummary({
               <span>{t("temporarily_calculated")}</span>
               <span className="tabular-nums font-medium text-foreground">{formatVnd(subtotal)}</span>
             </div>
+            {freeDiscount > 0 && (
+              <div className="flex justify-between text-kun-products-forest">
+                <span className="flex items-center gap-1">
+                  <Gift className="size-3.5" />
+                  {freeLabel || t("free_upgrade_line")}
+                </span>
+                <span className="tabular-nums font-medium">-{formatVnd(freeDiscount)}</span>
+              </div>
+            )}
             {isDelivery && (
               <div className="space-y-1">
                 <div className="flex justify-between text-foreground/70">

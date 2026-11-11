@@ -134,6 +134,7 @@ export interface GroupOrderParticipant {
   paidAt: string | null;
   joinedAt: string;
   subtotal: number;
+  freeUpgradeShare?: number | null;
   items: GroupOrderParticipantItem[];
 }
 
@@ -152,6 +153,7 @@ export interface GroupOrderDetail {
   address: { id: string; fullAddress: string } | null;
   table: { id: string; name: string; area: string } | null;
   order: { id: string; paymentCode: string; status: string } | null;
+  freeUpgradeDiscount: number;
   participants: GroupOrderParticipant[];
 }
 

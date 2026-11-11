@@ -35,6 +35,13 @@ import { InventoryService } from '../admin/inventory/inventory.service';
 import { StoreStatusService } from '../store/store-status.service';
 import { PointPolicyService } from '../point/point-policy.service';
 import { ChatService } from '../chat/chat.service';
+import {
+  allocateFreeUpgradeLines,
+  FreeUpgradeService,
+  isSizeGroup,
+  PromoLine,
+  sizeDeltaOf,
+} from '../free-upgrade/free-upgrade.service';
 
 export type OrderDetail = Prisma.OrderGetPayload<{
   include: {
@@ -191,6 +198,7 @@ export class OrderService {
     private readonly inventoryService: InventoryService,
     private readonly storeStatus: StoreStatusService,
     private readonly chatService: ChatService,
+    private readonly freeUpgrade: FreeUpgradeService,
   ) {}
 
   calculateTotal(items: CreateOrderItemDto[]): Prisma.Decimal {
@@ -227,6 +235,8 @@ export class OrderService {
       // Thêm field mới để lưu snapshot đầy đủ cho audit
       optionDetailsJson: Prisma.JsonValue;
       note: string | null;
+      sizeDelta: number;
+      toppingPrices: number[];
     }> = [];
 
     for (const item of items) {
@@ -296,6 +306,21 @@ export class OrderService {
         ? (product.optionGroups as any[])
         : [];
 
+      const sizeGroups = new Set(
+        optionGroupsResolved
+          .filter((g: any) =>
+            isSizeGroup(
+              String(g?.name ?? ''),
+              Array.isArray(g?.values)
+                ? g.values.map((v: any) =>
+                    typeof v === 'string' ? v : String(v?.label ?? ''),
+                  )
+                : [],
+            ),
+          )
+          .map((g: any) => String(g.name).trim()),
+      );
+
       // ── Options — BE tự tính priceDelta, lưu snapshot đầy đủ ────────────
       const {
         surcharge: optionSurcharge,
@@ -336,6 +361,8 @@ export class OrderService {
         optionsJson: optionsNormalized,
         optionDetailsJson: optionDetails, // ← snapshot đầy đủ cho audit
         note: noteTrim,
+        sizeDelta: sizeDeltaOf(optionGroupsResolved, optionDetails),
+        toppingPrices: extrasSnap.map((e) => e.price),
       });
     }
 
@@ -501,7 +528,28 @@ export class OrderService {
     const manualDiscountRaw =
       (dto as { discountAmount?: number }).discountAmount ?? 0;
     const manualDiscount = new Prisma.Decimal(manualDiscountRaw);
-    if (manualDiscount.greaterThan(totalAmount)) {
+
+    const promoLines: PromoLine[] = itemRows.map((r) => ({
+      quantity: r.quantity,
+      unitPrice: Number(r.price),
+      sizeDelta: r.sizeDelta,
+      toppingPrices: r.toppingPrices,
+    }));
+
+    // Đơn external: giá do nền tảng quyết định → không áp chương trình.
+    const promos = options?.skipOptionValidation
+      ? []
+      : await this.freeUpgrade.listLiveFor(dto.type);
+    const freeLines =
+      promos.length > 0
+        ? allocateFreeUpgradeLines([promoLines], promos)[0]
+        : promoLines.map(() => ({ total: 0, upsize: 0, topping: 0 }));
+
+    const promoDiscount = new Prisma.Decimal(
+      freeLines.reduce((s, l) => s + l.total, 0),
+    );
+    const discountAmount = manualDiscount.add(promoDiscount);
+    if (discountAmount.greaterThan(totalAmount)) {
       throw new BadRequestException({
         message: 'Giảm giá không được vượt tổng tiền hàng.',
         code: 'ORDER_DISCOUNT_EXCEEDS_TOTAL',
@@ -511,11 +559,11 @@ export class OrderService {
     const { pointsToSpend, discountMoney: pointDiscountMoney } =
       await this.computePointsDiscount(
         userId,
-        totalAmount.sub(manualDiscount),
+        totalAmount.sub(discountAmount),
         dto.pointsToUse ?? 0,
       );
 
-    const totalDiscount = manualDiscount.add(pointDiscountMoney);
+    const totalDiscount = discountAmount.add(pointDiscountMoney);
     const shippingFeeRaw =
       dto.type === OrderType.delivery ? (dto.shippingFee ?? 0) : 0;
     const shippingFee = new Prisma.Decimal(shippingFeeRaw);
@@ -610,7 +658,7 @@ export class OrderService {
           pickupTime: dto.type === OrderType.pickup ? pickupDate! : null,
           scheduledDeliveryTime: scheduledDeliveryDate,
           totalAmount,
-          discountAmount: manualDiscount,
+          discountAmount: discountAmount,
           pointDiscountAmount: pointDiscountMoney,
           pointsReserved: pointsToSpend,
           shippingFee,
@@ -630,15 +678,10 @@ export class OrderService {
         if (paymentStatusOnCreate === PaymentStatus.paid) {
           // Trừ thẳng, không qua "giữ": dùng spendReservedPointsTx ở đây sẽ nhả nhầm khoá
           // điểm của các đơn khác đang chờ thanh toán.
-          await this.pointService.spendPointsTx(
-            tx,
-            userId,
-            pointsToSpend,
-            {
-              source: PointSource.order,
-              referenceId: order.id,
-            },
-          );
+          await this.pointService.spendPointsTx(tx, userId, pointsToSpend, {
+            source: PointSource.order,
+            referenceId: order.id,
+          });
           await tx.order.update({
             where: { id: order.id },
             data: { pointsConsumed: pointsToSpend, pointsReserved: 0 },
@@ -649,16 +692,41 @@ export class OrderService {
       }
 
       await tx.orderItem.createMany({
-        data: itemRows.map((row) => ({
-          orderId: order.id,
-          productId: row.productId,
-          quantity: row.quantity,
-          price: row.price,
-          extrasJson: row.extrasJson as Prisma.InputJsonValue,
-          optionsJson: row.optionsJson as Prisma.InputJsonValue,
-          optionDetailsJson: row.optionDetailsJson as Prisma.InputJsonValue,
-          note: row.note,
-        })),
+        data: itemRows.map((row, i) => {
+          const free = freeLines[i];
+          const extras = row.extrasJson as Array<{ price: number }>;
+          const freeTopIdx =
+            free.topping > 0
+              ? extras.findIndex((e) => e.price === free.topping)
+              : -1;
+          const details = (
+            row.optionDetailsJson as Array<{
+              group: string;
+              label: string;
+              priceDelta: number;
+            }>
+          ).map((od) => ({
+            ...od,
+            isFree:
+              free.upsize > 0 &&
+              od.priceDelta > 0 &&
+              isSizeGroup(od.group, [od.label]),
+          }));
+          return {
+            orderId: order.id,
+            productId: row.productId,
+            quantity: row.quantity,
+            price: row.price,
+            extrasJson: extras.map((e, ei) => ({
+              ...e,
+              isFree: ei === freeTopIdx,
+            })) as Prisma.InputJsonValue,
+            optionsJson: row.optionsJson as Prisma.InputJsonValue,
+            optionDetailsJson: details as Prisma.InputJsonValue,
+            freeUpgradeAmount: new Prisma.Decimal(free.total),
+            note: row.note,
+          };
+        }),
       });
 
       return tx.order.findUniqueOrThrow({

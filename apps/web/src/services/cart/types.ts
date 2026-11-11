@@ -25,6 +25,7 @@ export interface ApiCartItem {
   selectedOptions: Record<string, string>
   toppings: ApiCartTopping[]
   product: ApiCartProduct
+  freePick: 'upsize' | 'topping' | null
   note?: string | null
 }
 

@@ -30,6 +30,7 @@ import { AdminIngredientsModule } from './ingredients/admin-ingredients.module';
 import { AdminToppingModule } from './toppings/admin-topping.module';
 import { AdminChatWidgetModule } from './chat-widget/admin-chat-widget.module';
 import { AdminFinanceStatsModule } from './stats/admin-finance.stats.module';
+import { AdminFreeUpgradeModule } from './free-upgrades/admin-free-upgrade.module';
 
 @Module({
   imports: [
@@ -64,6 +65,7 @@ import { AdminFinanceStatsModule } from './stats/admin-finance.stats.module';
     AdminToppingModule,
     AdminChatWidgetModule,
     AdminFinanceStatsModule,
+    AdminFreeUpgradeModule,
   ],
   exports: [
     AdminAuthModule,
@@ -83,6 +85,7 @@ import { AdminFinanceStatsModule } from './stats/admin-finance.stats.module';
     AdminUserModule,
     AdminManagementModule,
     AdminPaymentConfigModule,
+    AdminFreeUpgradeModule,
   ],
 })
 export class AdminModule {}

@@ -12,6 +12,7 @@ import { normalizeOptionGroups, computeOptionSurcharge } from "@/lib/product-opt
 import { ItemOptionsDisplay } from "@/components/cart/ItemOptionsDisplay";
 import { useTranslations, useLocale } from "next-intl";
 import { getDisplayName } from "@/lib/product-name";
+import { FreeFlags } from "@/lib/free-upgrade";
 
 
 type Props = {
@@ -24,6 +25,8 @@ type Props = {
   onRemove: (itemId: string) => void;
   onEdit: (item: ApiCartItem) => void;
   isUpdating?: boolean;
+  freeByItem?: Map<string, number>;
+  freeFlags?: Map<string, FreeFlags>
 };
 
 const PLACEHOLDER_BG = ["#1a3c34", "#2d1a0a", "#0d2035", "#1a0d2e", "#1a2e0d"] as const;
@@ -51,6 +54,8 @@ export function CartLineList({
   onQuantityChange,
   onRemove,
   onEdit,
+  freeByItem,
+  freeFlags,
   isUpdating,
 }: Props) {
   const selectedCount = selectedIds.size;
@@ -110,7 +115,8 @@ export function CartLineList({
         initial="hidden"
         animate="show"
       >
-        {items.map(({ id, product, quantity, selectedOptions, toppings, note }, index) => {
+        {items.map((item, index) => {
+          const { id, product, quantity, selectedOptions, toppings, note, freePick } = item;
           const productDisplayName = getDisplayName(product, locale);
           const imageUrl = product.imageUrls[0] ?? null;
           const bgColor = PLACEHOLDER_BG[index % PLACEHOLDER_BG.length];
@@ -124,7 +130,7 @@ export function CartLineList({
           );
           const unitPrice = discountedBase + optionSurcharge + toppingTotal;
           const lineTotal = unitPrice * quantity;
-
+          const saved = freeByItem?.get(id) ?? 0;
 
           const isSelected = selectedIds.has(id);
 
@@ -195,6 +201,7 @@ export function CartLineList({
 
                         <ItemOptionsDisplay
                           item={{ product, selectedOptions, toppings, note }}
+                          free={freeFlags?.get(id)}
                         />
 
                         {/* Actions */}
@@ -232,7 +239,7 @@ export function CartLineList({
                             size="sm"
                             isDisabled={isUpdating}
                             className="h-8 gap-1.5 rounded-full px-3 text-xs font-medium text-muted hover:text-foreground"
-                            onPress={() => onEdit({ id, product, quantity, selectedOptions, toppings, note } as ApiCartItem)}
+                            onPress={() => onEdit(item)}
                           >
                             <Pencil className="size-3" />
                             {t("edit")}
@@ -261,7 +268,7 @@ export function CartLineList({
                             </span>
                           )}
                           <p className="text-lg font-bold tabular-nums text-kun-products-forest sm:text-xl">
-                            {formatVnd(lineTotal)}
+                            {formatVnd(lineTotal - saved)}
                           </p>
                         </div>
                         {quantity > 1 && (
@@ -269,13 +276,16 @@ export function CartLineList({
                             {formatVnd(unitPrice)} × {quantity}
                           </p>
                         )}
-                        {Number(product?.discountPercent) > 0 && (
-                          <div className="mt-1 flex items-center justify-end gap-1.5">
-                            <p className="text-xs text-muted line-through tabular-nums">
-                              {formatVnd(basePrice * quantity)}
-                            </p>
-
+                        {saved > 0 ? (
+                          <div className="mt-1 flex items-center justify-end">
+                            <p className="text-xs text-muted line-through tabular-nums">{formatVnd(lineTotal)}</p>
                           </div>
+                        ) : (
+                          Number(product?.discountPercent) > 0 && (
+                            <div className="mt-1 flex items-center justify-end gap-1.5">
+                              <p className="text-xs text-muted line-through tabular-nums">{formatVnd(basePrice * quantity)}</p>
+                            </div>
+                          )
                         )}
                       </div>
                     </div>

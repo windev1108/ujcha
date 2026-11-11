@@ -20,6 +20,7 @@ import { InventoryService } from '../admin/inventory/inventory.service';
 import { ChatService } from '../chat/chat.service';
 import { ChatGateway } from '../chat/chat.gateway';
 import { UploadModule } from '../upload/upload.module';
+import { FreeUpgradeService } from '../free-upgrade/free-upgrade.service';
 
 @Module({
   imports: [
@@ -46,7 +47,14 @@ import { UploadModule } from '../upload/upload.module';
     InventoryService,
     ChatService,
     ChatGateway,
+    FreeUpgradeService,
+    FreeUpgradeService,
   ],
-  exports: [GroupOrderService, GroupOrderGateway, MailService, GroupCollectionService],
+  exports: [
+    GroupOrderService,
+    GroupOrderGateway,
+    MailService,
+    GroupCollectionService,
+  ],
 })
 export class GroupOrderModule {}

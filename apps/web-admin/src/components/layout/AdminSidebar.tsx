@@ -26,6 +26,7 @@ import {
   StoreIcon,
   Sticker,
   TrendingUp,
+  BadgePercent,
 } from "lucide-react";
 
 import { useAuthStore } from "@/store/auth-store";
@@ -56,6 +57,7 @@ const ALL_NAV_ITEMS: NavItem[] = [
   { href: ROUTES.STORE, label: "Cửa hàng", icon: Store, permission: "store" },
   { href: ROUTES.HRM, label: "Nhân sự (HRM)", icon: Users2, permission: "hrm" },
   { href: ROUTES.USERS, label: "Khách hàng", icon: UserCog, permission: "users" },
+  { href: ROUTES.FREE_UPGRADES, label: "Chương trình ưu đãi", icon: BadgePercent, permission: "free-upgrades" },
   { href: ROUTES.ATTENDANCE, label: "Chấm công", icon: ClipboardCheck },
   { href: ROUTES.ORDERS, label: "Đơn hàng", icon: ShoppingCart, permission: "orders" },
   { href: ROUTES.PAYMENT_CONFIG, label: "Thanh toán", icon: CreditCard, permission: "payment" },

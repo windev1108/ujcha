@@ -24,6 +24,8 @@ import { ROUTES } from "@/lib/routes";
 import { useTranslations } from "next-intl";
 import { StoreClosedDialog } from "@/components/common/StoreClosedDialog";
 import { toast } from "sonner";
+import { useFreeUpgradePreview } from "@/services/free-upgrade/hooks";
+import { cartItemFreeFlags, FreeFlags } from "@/lib/free-upgrade";
 
 function CartSkeleton() {
   return (
@@ -75,6 +77,10 @@ export function CartPageShell() {
   const [hasActiveSession, setHasActiveSession] = useState(false);
   const [groupOrderEnabled, setGroupOrderEnabled] = useState(true);
   const [storeClosedInfo, setStoreClosedInfo] = useState<{ code: string } | null>(null);
+  const usedCupsExcluding = (itemId: string) =>
+    items
+      .filter((i) => i.id !== itemId && selectedIds.has(i.id) && (freeUp.perLine.get(i.id) ?? 0) > 0)
+      .reduce((s, i) => s + i.quantity, 0);
 
   useEffect(() => {
     fetchGroupOrderConfig()
@@ -179,6 +185,18 @@ export function CartPageShell() {
     [items, selectedIds],
   );
 
+  const selectedItems = useMemo(() => items.filter((i) => selectedIds.has(i.id)), [items, selectedIds]);
+  const freeUp = useFreeUpgradePreview(selectedItems);
+
+  const freeFlags = useMemo(() => {
+    const map = new Map<string, FreeFlags>();
+    const promos = freeUp.promo ? [freeUp.promo] : [];
+    for (const it of selectedItems /* checkout: items */) {
+      map.set(it.id, cartItemFreeFlags(it, promos, freeUp.perLine.get(it.id) ?? 0));
+    }
+    return map;
+  }, [selectedItems, freeUp]);
+
   function handleQuantityChange(itemId: string, next: number) {
     if (next < 1) return;
     if (isGuest) {
@@ -225,15 +243,19 @@ export function CartPageShell() {
               onQuantityChange={handleQuantityChange}
               onRemove={handleRemove}
               onEdit={setEditingItem}
+              freeFlags={freeFlags}
               isUpdating={
                 isGuest
                   ? false
                   : updateServerItem.isPending || removeServerItem.isPending
               }
+              freeByItem={freeUp.perLine}
             />
             <OrderSummary
+              freeDiscount={freeUp.total}
+              freeLabel={freeUp.promo?.name}
               subtotal={subtotal}
-              total={subtotal}
+              total={Math.max(0, subtotal - freeUp.total)}
               selectedCount={selectedIds.size}
               selectedIds={selectedIds}
               onGroupOrder={groupOrderEnabled ? handleGroupOrderClick : null}
@@ -244,6 +266,7 @@ export function CartPageShell() {
 
       <CartEditModal
         item={editingItem}
+        usedCups={editingItem ? usedCupsExcluding(editingItem.id) : 0}
         onClose={() => setEditingItem(null)}
       />
 

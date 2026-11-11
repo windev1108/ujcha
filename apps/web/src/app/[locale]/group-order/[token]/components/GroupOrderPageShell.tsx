@@ -42,6 +42,7 @@ import {
   Utensils,
   X,
   Zap,
+  CrownIcon,
 } from "lucide-react";
 import { Button, Card, CardContent } from "@heroui/react";
 import { env } from "@/config/env";
@@ -97,6 +98,7 @@ import {
   saveGroupOrderMemory,
   type GroupOrderMemory,
 } from "@/lib/group-order-memory";
+import { isSizeGroup } from "@/lib/free-upgrade";
 
 const SESSION_KEY = (token: string) => `group_order_session_${token}`;
 const PARTICIPANT_KEY = (token: string) => `group_order_participant_${token}`;
@@ -290,6 +292,7 @@ function ProductPickerDrawer({
             className="relative flex h-[90dvh] w-full flex-col overflow-hidden rounded-t-3xl bg-white sm:h-[88vh] sm:max-w-3xl sm:rounded-3xl lg:max-w-5xl xl:max-w-6xl"
           >
             <ProductQuickAddModal
+              promoChannel="group"
               product={customizeTarget?.product ?? null}
               open={!!customizeTarget}
               onClose={() => setCustomizeTarget(null)}
@@ -570,7 +573,7 @@ function ParticipantRow({
 }) {
   const locale = useLocale();
   const t = useTranslations();
-  const saved = (participant.hostRewardShare ?? 0) + participant.groupDiscountShare;
+  const saved = (participant.hostRewardShare ?? 0) + participant.groupDiscountShare + (participant.freeUpgradeShare ?? 0);
   // cash is auto-confirmed (collected by shipper); bank_transfer is auto-confirmed via webhook
   const canConfirm =
     groupStatus === "locked" &&
@@ -689,14 +692,21 @@ function ParticipantRow({
             const imageUrl = item.product?.imageUrls[0] ?? null;
             const displayName = item.product ? getDisplayName(item.product, locale) : "Sản phẩm";
             const groups = normalizeOptionGroups(item.product?.optionGroups);
+            const free = item.freeUpgrade ?? { total: 0, upsize: 0, topping: 0 };
+            const freeTopIdx = free.topping > 0
+              ? (item.toppings ?? []).findIndex((tp) => tp.price === free.topping)
+              : -1;
+
             const resolvedOptions = Object.entries(item.selectedOptions ?? {})
               .map(([groupName, optionLabel]) => {
                 const grp = groups.find((g) => g.name === groupName);
                 const val = grp?.values.find((v) => v.label === optionLabel);
                 return {
+                  rawGroup: groupName,
                   groupName: grp ? getDisplayName(grp, locale) : groupName,
                   label: val?.nameTranslation?.[locale] ?? val?.label ?? optionLabel,
                   priceDelta: val?.priceDelta ?? 0,
+                  isFree: free.upsize > 0 && (val?.priceDelta ?? 0) > 0 && !!grp && isSizeGroup(grp.name, grp.values.map((v) => v.label)),
                 };
               })
               .filter((o) => o.label);
@@ -706,7 +716,8 @@ function ParticipantRow({
             const canRemove = isMe && groupStatus === "collecting" && !participant.isReady;
             const isRemoving = removingItemId === item.id;
             const isSaving = editSavingItemId === item.id;
-
+            const lineNet = lineTotal - free.total - (isReward ? rewardAmount : 0);
+            const hasLineDiscount = free.total > 0 || isReward;
             return (
               <div key={item.id} className={`flex items-start gap-3 transition-opacity ${isSaving ? "opacity-60" : ""}`}>
                 {/* Thumbnail + qty badge */}
@@ -741,15 +752,13 @@ function ParticipantRow({
                     <p className="text-sm font-semibold leading-snug text-foreground">
                       {displayName}
                     </p>
-                    {isReward ? (
+                    {hasLineDiscount ? (
                       <p className="flex shrink-0 flex-col items-end leading-tight">
                         <span className="text-[11px] tabular-nums text-foreground/40 line-through">{fmtVnd(lineTotal)}</span>
-                        <span className="text-sm font-bold tabular-nums text-emerald-700">{fmtVnd(lineTotal - rewardAmount)}</span>
+                        <span className="text-sm font-bold tabular-nums text-emerald-700">{fmtVnd(Math.max(0, lineNet))}</span>
                       </p>
                     ) : (
-                      <p className="shrink-0 text-sm font-bold tabular-nums text-[#1a3c34]">
-                        {fmtVnd(lineTotal)}
-                      </p>
+                      <p className="shrink-0 text-sm font-bold tabular-nums text-[#1a3c34]">{fmtVnd(lineTotal)}</p>
                     )}
                   </div>
                   {isReward && (
@@ -775,18 +784,32 @@ function ParticipantRow({
                             >
                               {formatOptionLabel(o.groupName, o.label, locale)}
                               {o.priceDelta > 0 && (
-                                <span className="text-[10px] text-kun-products-forest/60">+{fmtVnd(o.priceDelta)}</span>
+                                o.isFree ? (
+                                  <span className="text-[10px] text-kun-products-forest/60">
+                                    <s className="mr-1 opacity-60">+{fmtVnd(o.priceDelta)}</s>
+                                    <b className="font-bold text-emerald-600">{fmtVnd(0)}</b>
+                                  </span>
+                                ) : (
+                                  <span className="text-[10px] text-kun-products-forest/60">+{fmtVnd(o.priceDelta)}</span>
+                                )
                               )}
                             </span>
                           ))}
-                          {item.toppings?.map((top) => (
+                          {item.toppings?.map((top, ti) => (
                             <span
                               key={top.toppingId}
                               className="inline-flex items-center gap-1 rounded-full bg-kun-mint/20 px-2.5 py-0.5 text-[11px] font-medium text-kun-products-forest"
                             >
                               + {top.nameTranslation?.[locale] ?? top.name}
                               {top.price > 0 && (
-                                <span className="text-[10px] text-kun-products-forest/60">+{fmtVnd(top.price)}</span>
+                                ti === freeTopIdx ? (
+                                  <span className="text-[10px] text-kun-products-forest/60">
+                                    <s className="mr-1 opacity-60">+{fmtVnd(top.price)}</s>
+                                    <b className="font-bold text-emerald-600">{fmtVnd(0)}</b>
+                                  </span>
+                                ) : (
+                                  <span className="text-[10px] text-kun-products-forest/60">+{fmtVnd(top.price)}</span>
+                                )
                               )}
                             </span>
                           ))}
@@ -2024,6 +2047,12 @@ export function GroupOrderPageShell() {
     }
   }, [sessionToken, token, router]);
 
+  const usedCupsExcluding = (excludeId?: string) =>
+    (state?.participants ?? [])
+      .flatMap((p) => p.items)
+      .filter((i) => i.id !== excludeId && (i.freeUpgrade?.total ?? 0) > 0)
+      .reduce((s, i) => s + i.quantity, 0);
+
   if (loading) {
     return (
       <div className="flex min-h-[60vh] items-center justify-center">
@@ -2177,6 +2206,8 @@ export function GroupOrderPageShell() {
 
       {/* Direct item edit modal — bypasses the picker */}
       <ProductQuickAddModal
+        promoChannel="group"
+        usedCups={usedCupsExcluding(editTargetItemId ?? undefined)}
         product={editTargetProduct ?? null}
         open={!!editTargetItem && !!editTargetProduct}
         onClose={() => setEditTargetItemId(null)}
@@ -2493,9 +2524,14 @@ export function GroupOrderPageShell() {
                   const displayShippingFee = isHost && state.status === "collecting"
                     ? localShippingFee
                     : state.shippingFee;
+                  const freeUpgrade = pricing.freeUpgradeDiscount ?? 0;
                   const displayFinalAmount = Math.max(
                     0,
-                    pricing.itemsSubtotal - pricing.hostRewardDiscount - discountAmount + displayShippingFee,
+                    pricing.itemsSubtotal
+                    - pricing.hostRewardDiscount
+                    - discountAmount
+                    - freeUpgrade
+                    + displayShippingFee,
                   );
                   return (
                     <>
@@ -2505,15 +2541,27 @@ export function GroupOrderPageShell() {
                           <span className="tabular-nums font-medium text-foreground">{fmtVnd(totalAmount)}</span>
                         </div>
                         {pricing.hostRewardDiscount > 0 && (
-                          <div className="flex justify-between text-emerald-700">
-                            <span className="flex items-center gap-1"><Gift className="size-3.5" />{t("group_host_reward_line")}</span>
-                            <span className="tabular-nums font-medium">-{fmtVnd(pricing.hostRewardDiscount)}</span>
+                          <div className="flex justify-between">
+                            <span className="flex items-center gap-1"><CrownIcon className="size-3.5" />{t("group_host_reward_line")}</span>
+                            <span className="tabular-nums font-medium text-kun-products-forest">-{fmtVnd(pricing.hostRewardDiscount)}</span>
+                          </div>
+                        )}
+                        {freeUpgrade > 0 && (
+                          <div className="flex justify-between">
+                            <span className="flex items-center gap-1">
+                              <Gift className="size-3.5 shrink-0" />
+                              <span className="truncate">{pricing.freeUpgradeName || t("free_upgrade_line")}</span>
+                            </span>
+                            <span className="tabular-nums font-medium text-kun-products-forest">-{fmtVnd(freeUpgrade)}</span>
                           </div>
                         )}
                         {discountAmount > 0 && (
-                          <div className="flex justify-between text-emerald-700">
-                            <span>{t("group_group_discount_label")}</span>
-                            <span className="tabular-nums font-medium">-{fmtVnd(discountAmount)}</span>
+                          <div className="flex justify-between ">
+                            <span className="flex items-center gap-1">
+                              <Users className="size-3.5 shrink-0" />
+                              <span>{t("group_group_discount_label")}</span>
+                            </span>
+                            <span className="tabular-nums font-medium text-kun-products-forest">-{fmtVnd(discountAmount)}</span>
                           </div>
                         )}
                         {(displayShippingFee > 0 || (isHost && state.status === "collecting" && localType === "delivery")) && (

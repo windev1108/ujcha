@@ -590,7 +590,10 @@ model OrderItem {
   optionsJson       Json    @default("{}")
   /// Ghi chú món (ít đá, không bọc sẵn…)
   optionDetailsJson Json    @default("[]") // audit snapshot: [{ group, label, priceDelta }]
-  note              String?
+
+  freeUpgradeAmount Decimal @default(0)
+
+  note String?
 
   @@index([orderId])
 }
@@ -1329,9 +1332,9 @@ enum GroupCollectionEntryStatus {
 
 /// Tài khoản nhận tiền của chủ nhóm — lưu để lần sau không phải nhập lại.
 model HostPayoutProfile {
-  id            String   @id @default(uuid()) @db.Uuid
-  userId        String   @unique @db.Uuid
-  user          User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  id            String    @id @default(uuid()) @db.Uuid
+  userId        String    @unique @db.Uuid
+  user          User      @relation(fields: [userId], references: [id], onDelete: Cascade)
   bankCode      String
   accountNumber String
   /// Tên chủ tài khoản (in hoa, không dấu) — điền sẵn lần mở phòng sau
@@ -1341,16 +1344,16 @@ model HostPayoutProfile {
   /// API key SePay gửi kèm header Authorization: Apikey <key>
   webhookSecret String?
   lastWebhookAt DateTime?
-  createdAt     DateTime @default(now())
-  updatedAt     DateTime @updatedAt
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
 }
 
 /// Phòng thu tiền sau khi đơn "chủ trả" được đặt: thành viên chuyển khoản trả lại chủ nhóm.
 model GroupCollection {
-  id             String                 @id @default(uuid()) @db.Uuid
-  groupOrderId   String                 @unique @db.Uuid
-  groupOrder     GroupOrder             @relation(fields: [groupOrderId], references: [id], onDelete: Cascade)
-  hostUserId     String                 @db.Uuid
+  id             String                       @id @default(uuid()) @db.Uuid
+  groupOrderId   String                       @unique @db.Uuid
+  groupOrder     GroupOrder                   @relation(fields: [groupOrderId], references: [id], onDelete: Cascade)
+  hostUserId     String                       @db.Uuid
   /// Snapshot tài khoản nhận lúc mở phòng
   bankCode       String
   accountNumber  String
@@ -1359,15 +1362,15 @@ model GroupCollection {
   /// Google Sheet công khai (chỉ xem) để cả nhóm theo dõi — đồng bộ mỗi khi trạng thái đổi
   sheetId        String?
   sheetUrl       String?
-  sheetWithQr    Boolean                @default(false)
+  sheetWithQr    Boolean                      @default(false)
   /// Kiểu QR trên bảng: per_member (QR riêng điền sẵn số tiền) | single (1 QR chung, tự nhập số tiền)
-  sheetQrMode    String                 @default("per_member")
+  sheetQrMode    String                       @default("per_member")
   /// Bảng đã được chuyển vào thùng rác Drive (thu xong / quá hạn / đơn huỷ) — dữ liệu vẫn ở DB
   sheetDeletedAt DateTime?
   entries        GroupCollectionEntry[]
   transactions   GroupCollectionTransaction[]
-  createdAt      DateTime               @default(now())
-  updatedAt      DateTime               @updatedAt
+  createdAt      DateTime                     @default(now())
+  updatedAt      DateTime                     @updatedAt
 
   @@index([hostUserId])
 }
@@ -1411,4 +1414,28 @@ model GroupCollectionTransaction {
 
   @@unique([hostUserId, providerTxId])
   @@index([collectionId])
+}
+
+model FreeUpgradePromo {
+  id              String    @id @default(uuid()) @db.Uuid
+  name            String
+  isActive        Boolean   @default(true)
+  /// Giá bán tối đa của ly để được áp dụng; 0 = không giới hạn.
+  maxDrinkPrice   Decimal   @default(0) @db.Decimal(12, 2)
+  /// Giá trị tối đa được miễn phí mỗi ly; 0 = không giới hạn.
+  maxCupsPerOrder Int       @default(1)
+  freeUpsize      Boolean   @default(true)
+  freeTopping     Boolean   @default(false)
+  maxUpsizeValue  Decimal   @default(0) @db.Decimal(12, 2)
+  maxToppingValue Decimal   @default(0) @db.Decimal(12, 2)
+  allowBoth       Boolean   @default(true)
+  /// null = không giới hạn thời gian.
+  startsAt        DateTime?
+  endsAt          DateTime?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+  channels        String[]  @default(["delivery", "pickup", "table"])
+
+  @@index([isActive])
+  @@index([startsAt, endsAt])
 }

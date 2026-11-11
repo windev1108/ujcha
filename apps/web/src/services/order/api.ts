@@ -221,6 +221,7 @@ export interface OrderDetailItem {
   extrasJson: unknown
   optionsJson: unknown
   optionDetailsJson: unknown
+  freeUpgradeAmount: string
   note: string | null
   product: { id: string; name: string; nameTranslation?: Record<string, string>; imageUrls: string[] }
 }

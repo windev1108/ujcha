@@ -16,6 +16,7 @@ import { InventoryModule } from '../admin/inventory/inventory.module';
 import { StoreModule } from '../store/store.module';
 import { ChatModule } from '../chat/chat.module';
 import { UploadModule } from '../upload/upload.module';
+import { FreeUpgradeModule } from '../free-upgrade/free-upgrade.module';
 
 @Module({
   imports: [
@@ -30,6 +31,7 @@ import { UploadModule } from '../upload/upload.module';
     StoreModule,
     ChatModule,
     UploadModule,
+    FreeUpgradeModule,
   ],
   controllers: [OrderController],
   providers: [

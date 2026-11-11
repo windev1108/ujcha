@@ -13,6 +13,9 @@ import {
   RotateCcw,
   Gift,
   Wallet,
+  UsersIcon,
+  CrownIcon,
+  TruckIcon,
 } from "lucide-react";
 import { io } from "socket.io-client";
 import { ShipperLiveMap } from "./ShipperLiveMap";
@@ -43,6 +46,8 @@ import { useReorderStore } from "@/store/reorder-store";
 import { extractReorderRequestFromGroupOrder, extractReorderRequestFromOrder, resolveReorderItems } from "@/lib/reorder";
 import { toast } from "sonner";
 import { useChatDockStore } from "@/store/chat-dock-store";
+import { useFreeUpgradesQuery } from "@/services/free-upgrade/hooks";
+import { Cup, cupFree, effectivePromos, isSizeGroup, lineFree, previewFree, PromoChannel, promosForChannel, sizeDeltaOfSelection } from "@/lib/free-upgrade";
 
 // ── formatters ────────────────────────────────────────────────────────────────
 
@@ -208,13 +213,13 @@ function getOptions(raw: unknown): Record<string, string> {
   return {};
 }
 
-type OptionDetail = { group: string; label: string; priceDelta?: number; nameTranslation?: Record<string, string> };
+type OptionDetail = { group: string; label: string; isFree?: boolean, priceDelta?: number; nameTranslation?: Record<string, string> };
 function getOptionDetails(raw: unknown): OptionDetail[] {
   if (Array.isArray(raw)) return raw as OptionDetail[];
   return [];
 }
 
-type ExtraItem = { name?: string; toppingId?: string; price?: string; nameTranslation?: Record<string, string> };
+type ExtraItem = { name?: string; toppingId?: string; isFree?: boolean; price?: string; nameTranslation?: Record<string, string> };
 function getExtras(raw: unknown): ExtraItem[] {
   if (Array.isArray(raw)) return raw as ExtraItem[];
   return [];
@@ -278,7 +283,14 @@ function OrderItemBadges({ optionDetails = [], extras, note, locale }: { optionD
               >
                 {formatOptionLabel(od.group, displayLabel, locale)}
                 {hasDelta && (
-                  <span className="text-[10px] text-kun-products-forest/60">+{fmtVnd(od.priceDelta!)}</span>
+                  od.isFree ? (
+                    <span className="text-[10px] text-kun-products-forest/60">
+                      <s className="mr-1 opacity-60">+{fmtVnd(od.priceDelta!)}</s>
+                      <b className="font-bold text-emerald-600">{fmtVnd(0)}</b>
+                    </span>
+                  ) : (
+                    <span className="text-[10px] text-kun-products-forest/60">+{fmtVnd(od.priceDelta!)}</span>
+                  )
                 )}
               </span>
             );
@@ -293,7 +305,14 @@ function OrderItemBadges({ optionDetails = [], extras, note, locale }: { optionD
               >
                 + {name}
                 {price > 0 && (
-                  <span className="text-[10px] text-kun-products-forest/60">+{fmtVnd(price)}</span>
+                  e.isFree ? (
+                    <span className="text-[10px] text-kun-products-forest/60">
+                      <s className="mr-1 opacity-60">+{fmtVnd(price)}</s>
+                      <b className="font-bold text-emerald-600">{fmtVnd(0)}</b>
+                    </span>
+                  ) : (
+                    <span className="text-[10px] text-kun-products-forest/60">+{fmtVnd(price)}</span>
+                  )
                 )}
               </span>
             );
@@ -376,6 +395,7 @@ export function OrderDetailShell({ paymentCode }: { paymentCode: string }) {
   };
 
   const { data: order, isLoading, isError } = useOrderDetailQuery(paymentCode);
+  const { data: allPromos = [] } = useFreeUpgradesQuery();
 
   const isTerminal = order?.status === "completed" || order?.status === "cancelled";
   const isShipperActive = ["picked_up", "arrived", "delivering"].includes(order?.status ?? "");
@@ -594,6 +614,8 @@ export function OrderDetailShell({ paymentCode }: { paymentCode: string }) {
     ? new Date(new Date(order.createdAt).getTime() + 30 * 60_000).toISOString()
     : undefined;
   const groupQrRemaining = useCountdown(groupQrExpiresAt);
+  type LineFree = { saved: number; sizeFree: boolean; freeToppingIdx: number };
+
 
   if (isLoading) {
     return (
@@ -1547,7 +1569,7 @@ export function OrderDetailShell({ paymentCode }: { paymentCode: string }) {
                               </div>
                               {(() => {
                                 const pointShare = getPointShare(participant);
-                                const saved = (participant.hostRewardShare ?? 0) + participant.groupDiscountShare + pointShare;
+                                const saved = (participant.hostRewardShare ?? 0) + participant.groupDiscountShare + (participant.freeUpgradeShare ?? 0) + pointShare;
                                 const displaySubtotal = Math.max(0, participant.subtotal - saved);
                                 return (
                                   <>
@@ -1582,30 +1604,50 @@ export function OrderDetailShell({ paymentCode }: { paymentCode: string }) {
                                 const tops = it.toppings?.reduce((sum, top) => sum + top.price, 0) ?? 0;
                                 const full = (it.unitPrice + tops) * it.quantity;
                                 const reward = it.id === rewardItemId ? Math.min(rewardAmount, full) : 0;
-                                return { full, reward };
+                                const free = it.freeUpgrade?.total ?? 0;
+                                return { full, reward, free };
                               });
                               const discounts = allocateByWeight(
                                 participant.groupDiscountShare,
-                                lines.map((l) => l.full - l.reward),
+                                lines.map((l) => Math.max(0, l.full - l.reward - l.free)),
                               );
                               return participant.items.map((item, iIdx) => ({ item, iIdx, ...lines[iIdx], discount: discounts[iIdx] }));
                             })().map(({ item, iIdx, reward, discount }) => {
                               const imageUrl = item.product.imageUrls[0] ?? null;
                               const productName = getDisplayName(item.product, locale);
+                              const free = item.freeUpgrade ?? { total: 0, upsize: 0, topping: 0 };
+                              // Topping được free: topping đầu tiên có giá đúng bằng số tiền free
+                              const freeTopIdx = free.topping > 0
+                                ? (item.toppings ?? []).findIndex((top) => top.price === free.topping)
+                                : -1;
+
                               const itemOptionGroups = normalizeOptionGroups(item.product?.optionGroups);
                               const optionDetails: OptionDetail[] = Object.entries(item.selectedOptions ?? {}).map(([group, label]) => {
                                 const grp = itemOptionGroups.find((g) => g.name === group);
                                 const val = grp?.values.find((v) => v.label === label);
-                                return { group, label, priceDelta: val?.priceDelta ?? 0, nameTranslation: val?.nameTranslation };
+                                const priceDelta = val?.priceDelta ?? 0;
+                                return {
+                                  group,
+                                  label,
+                                  priceDelta,
+                                  nameTranslation: val?.nameTranslation,
+                                  isFree:
+                                    free.upsize > 0 &&
+                                    priceDelta > 0 &&
+                                    !!grp &&
+                                    isSizeGroup(grp.name, grp.values.map((v) => v.label)),
+                                };
                               });
-                              const extras: ExtraItem[] = (item.toppings ?? []).map((top) => ({
+                              const extras: ExtraItem[] = (item.toppings ?? []).map((top, ti) => ({
                                 name: top.name,
                                 toppingId: top.toppingId,
                                 price: String(top.price),
                                 nameTranslation: top.nameTranslation,
+                                isFree: ti === freeTopIdx,
                               }));
                               const toppingTotal = item.toppings?.reduce((s, top) => s + top.price, 0) ?? 0;
                               const lineTotal = (item.unitPrice + toppingTotal) * item.quantity;
+                              const off = reward + discount + (item.freeUpgrade?.total ?? 0);
 
                               return (
                                 <motion.li
@@ -1638,10 +1680,10 @@ export function OrderDetailShell({ paymentCode }: { paymentCode: string }) {
                                   <div className="min-w-0 flex-1">
                                     <div className="flex items-start justify-between gap-2">
                                       <p className="font-semibold leading-snug text-foreground">{productName}</p>
-                                      {reward + discount > 0 ? (
+                                      {off > 0 ? (
                                         <p className="flex shrink-0 flex-col items-end leading-tight">
                                           <span className="text-[11px] tabular-nums text-foreground/40 line-through">{fmtVnd(lineTotal)}</span>
-                                          <span className="text-sm font-bold tabular-nums text-emerald-700">{fmtVnd(lineTotal - reward - discount)}</span>
+                                          <span className="text-sm font-bold tabular-nums text-emerald-700">{fmtVnd(lineTotal - off)}</span>
                                         </p>
                                       ) : (
                                         <p className="shrink-0 text-sm font-bold tabular-nums text-kun-primary">
@@ -1687,12 +1729,14 @@ export function OrderDetailShell({ paymentCode }: { paymentCode: string }) {
                       const imageUrl = item.product.imageUrls[0] ?? null;
                       const productName = getDisplayName(item.product, locale);
                       const rawOptionDetails = getOptionDetails(item.optionDetailsJson);
-                      const optionDetails: OptionDetail[] = rawOptionDetails.length > 0
-                        ? rawOptionDetails
-                        : Object.entries(getOptions(item.optionsJson)).map(([group, label]) => ({ group, label }));
+                      const optionDetails: OptionDetail[] =
+                        rawOptionDetails.length > 0
+                          ? rawOptionDetails
+                          : Object.entries(getOptions(item.optionsJson)).map(([group, label]) => ({ group, label }));
                       const extras = getExtras(item.extrasJson);
-                      const lineTotal = parseFloat(item.price) * item.quantity;
 
+                      const lineTotal = parseFloat(item.price) * item.quantity;
+                      const saved = parseFloat(item.freeUpgradeAmount ?? "0") || 0;
                       return (
                         <motion.li
                           key={item.id}
@@ -1726,9 +1770,14 @@ export function OrderDetailShell({ paymentCode }: { paymentCode: string }) {
                               <div className="min-w-0 flex-1">
                                 <p className="mt-0.5 font-semibold leading-snug text-foreground">{productName}</p>
                               </div>
-                              <p className="shrink-0 text-sm font-bold tabular-nums text-kun-primary">
-                                {fmtVnd(lineTotal)}
-                              </p>
+                              {saved > 0 ? (
+                                <p className="flex shrink-0 flex-col items-end leading-tight">
+                                  <span className="text-[11px] tabular-nums text-foreground/40 line-through">{fmtVnd(lineTotal)}</span>
+                                  <span className="text-sm font-bold tabular-nums text-emerald-700">{fmtVnd(lineTotal - saved)}</span>
+                                </p>
+                              ) : (
+                                <p className="shrink-0 text-sm font-bold tabular-nums text-kun-primary">{fmtVnd(lineTotal)}</p>
+                              )}
                             </div>
                             <OrderItemBadges optionDetails={optionDetails} extras={extras} note={item.note} locale={locale} />
                           </div>
@@ -1771,15 +1820,25 @@ export function OrderDetailShell({ paymentCode }: { paymentCode: string }) {
                         <span className="tabular-nums font-medium text-foreground">{fmtVnd(subtotal)}</span>
                       </div>
                       {(() => {
-                        // Đơn nhóm: tách ly thưởng chủ nhóm khỏi giảm giá nhóm cho dễ hiểu.
+                        // Payment summary: tách khoản này khỏi "giảm giá nhóm"
                         const reward = isGroupOrder ? (groupOrder?.pricing.hostRewardDiscount ?? 0) : 0;
-                        const rest = Math.max(0, discount - reward);
+                        const upgrade = isGroupOrder ? (groupOrder?.pricing.freeUpgradeDiscount ?? 0) : 0;
+                        const rest = Math.max(0, discount - reward - upgrade);
                         return (
                           <>
                             {reward > 0 && (
                               <div className="flex justify-between text-foreground/65">
-                                <span className="flex items-center gap-1"><Gift className="size-3.5" />{t("group_host_reward_line")}</span>
+                                <span className="flex items-center gap-1"><CrownIcon className="size-3.5" />{t("group_host_reward_line")}</span>
                                 <span className="tabular-nums font-medium text-kun-products-forest">-{fmtVnd(reward)}</span>
+                              </div>
+                            )}
+                            {upgrade > 0 && (
+                              <div className="flex justify-between text-foreground/65">
+                                <span className="flex items-center gap-1">
+                                  <Gift className="size-3.5" />
+                                  {groupOrder?.pricing.freeUpgradeName || t("free_upgrade_line")}
+                                </span>
+                                <span className="tabular-nums font-medium text-kun-products-forest">-{fmtVnd(upgrade)}</span>
                               </div>
                             )}
                             {rest > 0 && (

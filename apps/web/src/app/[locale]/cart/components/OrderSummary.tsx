@@ -2,7 +2,7 @@
 
 import { Button, Card, CardContent } from "@heroui/react";
 import { motion } from "motion/react";
-import { ChevronRight, ShoppingBag, Tag, Users } from "lucide-react";
+import { ChevronRight, Gift, ShoppingBag, Tag, Users } from "lucide-react";
 import { revealTransition } from "@/app/[locale]/(landing)/components/RevealSection";
 import Link from "next/link";
 import { useTranslations } from "next-intl";
@@ -18,11 +18,13 @@ type Props = {
   total: number;
   selectedCount: number;
   selectedIds: Set<string>;
+  freeDiscount?: number;
+  freeLabel?: string;
   /** undefined → show link to landing page; null → hide entirely; function → show clickable button */
   onGroupOrder?: (() => void) | null;
 };
 
-export function OrderSummary({ subtotal, total, selectedCount, selectedIds, onGroupOrder }: Props) {
+export function OrderSummary({ subtotal, total, selectedCount, selectedIds, freeDiscount = 0, freeLabel, onGroupOrder }: Props) {
   const t = useTranslations();
   const checkoutDisabled = selectedCount === 0;
 
@@ -44,12 +46,22 @@ export function OrderSummary({ subtotal, total, selectedCount, selectedIds, onGr
               <span>{t("shipping_fee")}</span>
               <span className="font-medium text-kun-products-forest">{t("shipping_undetermined")}</span>
             </div>
-            <div className="border-t border-black/6 pt-4">
+            <div>
+              {freeDiscount > 0 && (
+                <div className="mb-3 space-y-1">
+                  <div className="flex items-start justify-between gap-3 text-sm ">
+                    <span className="flex min-w-0 items-start gap-1.5  text-foreground/70">
+                      <Gift className="mt-0.5 size-3.5 shrink-0" />
+                      <span className="min-w-0 break-words">{freeLabel || t("free_upgrade_line")}</span>
+                    </span>
+                    <span className="shrink-0 tabular-nums font-medium text-kun-products-forest">-{formatVnd(freeDiscount)}</span>
+                  </div>
+                  {/* <p className="pl-5 text-[11px] leading-snug text-foreground/45">{t("free_upgrade_cart_note")}</p> */}
+                </div>
+              )}
               <div className="flex items-baseline justify-between gap-4">
                 <span className="text-sm font-medium text-foreground/70">{t("order_total")}</span>
-                <span className="text-2xl font-bold tabular-nums text-kun-primary">
-                  {formatVnd(total)}
-                </span>
+                <span className="text-2xl font-bold tabular-nums text-kun-primary">{formatVnd(total)}</span>
               </div>
             </div>
 

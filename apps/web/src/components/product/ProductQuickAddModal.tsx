@@ -1,12 +1,12 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { Fragment, useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import { motion, AnimatePresence } from "motion/react";
 import Image from "next/image";
 import { Link } from "@/i18n/navigation";
 import { ROUTES } from "@/lib/routes";
-import { X, ShoppingCart, Check, Loader2, Minus, Plus, ArrowRight, StickyNote } from "lucide-react";
+import { X, ShoppingCart, Check, Loader2, Minus, Plus, ArrowRight, StickyNote, Gift, ChevronsUp, AlertCircle, Info } from "lucide-react";
 import { useAddToCartMutation, useUpdateCartItemMutation } from "@/services/cart/hooks";
 import { useAuthStore } from "@/store/auth-store";
 import { useCartStore } from "@/store/cart-store";
@@ -20,6 +20,10 @@ import { useTranslations, useLocale } from "next-intl";
 import { getDisplayName, getValueLabel, getDisplayDescription } from "@/lib/product-name";
 import { useOutOfStockToppingNames } from "@/services/topping/hooks";
 import { toppingNameKey } from "@/services/topping/api";
+import { FreeUpgradePromo } from "@/services/free-upgrade/api";
+import { Cup, cupFree, isSizeGroup, lineFree, PromoChannel, promosForChannel, sizeDeltaOfSelection, sizeEligible, toppingEligible, upsizeBlocksTopping } from "@/lib/free-upgrade";
+import { useFreeUpgradesQuery } from "@/services/free-upgrade/hooks";
+import { useCartUsedCups } from "@/hooks/useCartUsedCups";
 
 
 const PLACEHOLDER_BG = [
@@ -47,6 +51,7 @@ type ModalProduct = {
 
 export type GroupOrderDraftValue = {
   quantity: number;
+  freePick?: "upsize" | "topping";
   selectedOptions: Record<string, string>;
   toppings: Array<{ toppingId: string; name: string; price: number; nameTranslation?: Record<string, string> }>;
   note?: string;
@@ -63,6 +68,8 @@ type Props = {
   groupInitial?: GroupOrderDraftValue;
   confirmLabel?: string;
   notePlaceholder?: string;
+  promoChannel?: PromoChannel
+  usedCups?: number;
 };
 
 export function ProductQuickAddModal({
@@ -75,6 +82,8 @@ export function ProductQuickAddModal({
   groupInitial,
   confirmLabel,
   notePlaceholder,
+  promoChannel,
+  usedCups: usedCupsProp,
 }: Props) {
   const isGroupOrderMode = !!onGroupConfirm;
   const isEditMode = !!editItem;
@@ -83,6 +92,9 @@ export function ProductQuickAddModal({
   const accessToken = useAuthStore((s) => s.accessToken);
 
   const resolvedProduct: ModalProduct | null = product ?? editItem?.product ?? null;
+  const cartUsed = useCartUsedCups(open && !isGroupOrderMode && usedCupsProp === undefined, editItem?.id);
+  const usedCups = usedCupsProp ?? cartUsed;
+  
   const { data: oosNameKeys = [] } = useOutOfStockToppingNames();
   const oosSet = useMemo(() => new Set(oosNameKeys), [oosNameKeys]);
   const toppings = (resolvedProduct?.toppings ?? [])
@@ -108,12 +120,13 @@ export function ProductQuickAddModal({
   const [note, setNote] = useState("");
   const [addedFeedback, setAddedFeedback] = useState(false);
   const [activeImageIdx, setActiveImageIdx] = useState(0);
+  const [freePick, setFreePick] = useState<"upsize" | "topping" | null>(null);
 
   useEffect(() => {
     if (!open || !resolvedProduct) return;
     setActiveImageIdx(0);
     setAddedFeedback(false);
-
+    setFreePick(isEditMode && editItem ? (editItem.freePick ?? null) : groupInitial?.freePick ?? null);
     if (isEditMode && editItem) {
       setQuantity(editItem.quantity);
       setSelectedToppings(new Set((editItem.toppings ?? []).map((top) => top.toppingId)));
@@ -185,20 +198,80 @@ export function ProductQuickAddModal({
     () => toppings.filter((top) => selectedToppings.has(top.id)).reduce((s, top) => s + top.price, 0),
     [toppings, selectedToppings],
   );
-
   const unitPrice = discountedBase + optionSurcharge + toppingTotal;
-  const totalPrice = unitPrice * quantity;
+  const { data: allPromos = [] } = useFreeUpgradesQuery();
+  const promos = useMemo(() => promosForChannel(allPromos, promoChannel), [allPromos, promoChannel]);
+  const hasSizeCharge = optionGroups.some(
+    (g) => isSizeGroup(g.name, g.values.map((v) => v.label)) && g.values.some((v) => v.priceDelta > 0),
+  );
+  // Chỉ hiện khi chiến dịch thực sự áp được cho món này.
+  const activePromos = promos.some(
+    (p) => (p.freeUpsize && hasSizeCharge) || (p.freeTopping && toppings.length > 0),
+  )
+    ? promos
+    : [];
+  const remainingOf = (p: FreeUpgradePromo) => Math.max(0, p.maxCupsPerOrder - usedCups);
+  const limitReached = activePromos.length > 0 && activePromos.every((p) => remainingOf(p) <= 0);
+  // Promo dùng để TÍNH GIÁ: bỏ promo đã hết ly, và giới hạn số ly còn lại
+  const pricingPromos = activePromos
+    .filter((p) => remainingOf(p) > 0)
+    .map((p) => ({ ...p, maxCupsPerOrder: remainingOf(p) }));
+
+  const selSizeDelta = sizeDeltaOfSelection(optionGroups, selectedOptions);
+  const cupBase = discountedBase + optionSurcharge - selSizeDelta;
+  const exclusive = !pricingPromos.some((p) => p.allowBoth);
+
+  // Ứng viên free, tính độc lập với nhau
+  const freeTopId =
+    Array.from(selectedToppings).find((id) => {
+      const top = toppings.find((x) => x.id === id);
+      return !!top && toppingEligible(pricingPromos, cupBase, top.price, 0);
+    }) ?? null;
+  const sizeCand = selSizeDelta > 0 && sizeEligible(pricingPromos, cupBase, selSizeDelta);
+
+  const owner: "upsize" | "topping" | null = !exclusive
+    ? null
+    : freeTopId && sizeCand
+      ? freePick === "upsize" ? "upsize" : "topping"
+      : freeTopId ? "topping"
+        : sizeCand ? "upsize"
+          : null;
+
+  const cupOf = (opts: Record<string, string>, topIds: Set<string>): Cup => {
+    const tp = Array.from(topIds)
+      .map((id) => toppings.find((x) => x.id === id)?.price)
+      .filter((x): x is number => x !== undefined);
+    return {
+      unitPrice: discountedBase + computeOptionSurcharge(optionGroups, opts) + tp.reduce((s, x) => s + x, 0),
+      sizeDelta: sizeDeltaOfSelection(optionGroups, opts),
+      toppingPrices: tp,
+      prefer: owner ?? undefined,
+    };
+  };
+
+  const sizeDeltaFor = (v: { priceDelta: number }) =>
+    owner !== "topping" && sizeEligible(pricingPromos, cupBase, v.priceDelta) ? 0 : v.priceDelta;
+
+  const toppingPriceFor = (top: { id: string; price: number }) => {
+    if (owner === "upsize") return top.price;
+    const isFree = selectedToppings.has(top.id)
+      ? top.id === freeTopId
+      : freeTopId === null && toppingEligible(pricingPromos, cupBase, top.price, 0);
+    return isFree ? 0 : top.price;
+  };
+  const free = cupFree(pricingPromos, cupOf(selectedOptions, selectedToppings));
+  const unitFree = free.upsize + free.topping;
+  const unitPayable = unitPrice - unitFree;
+  const lineSaved = lineFree(pricingPromos, cupOf(selectedOptions, selectedToppings), quantity);
+  const totalPrice = unitPrice * quantity - lineSaved;
 
   function toggleTopping(id: string, isCurrentlyActive: boolean) {
+    if (!isCurrentlyActive && exclusive) setFreePick(owner === "upsize" ? "upsize" : "topping");
     setSelectedToppings((prev) => {
       const next = new Set(prev);
-      if (isCurrentlyActive) {
-        next.delete(id);
-      } else {
-        if (next.size >= 3) {
-          const oldest = next.values().next().value;
-          next.delete(oldest!);
-        }
+      if (isCurrentlyActive) next.delete(id);
+      else {
+        if (next.size >= 3) next.delete(next.values().next().value!);
         next.add(id);
       }
       return next;
@@ -378,34 +451,36 @@ export function ProductQuickAddModal({
                       )}
                     </button>
 
-                  <div className="min-w-0 flex-1 space-y-1.5">
-                    <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-muted">
-                      {getDisplayName(resolvedProduct.category, locale)}
-                    </p>
-                    <h2 className="text-base font-semibold leading-snug text-foreground sm:text-xl">
-                      {displayName}
-                    </h2>
-                    {(isEditMode || (isGroupOrderMode && groupInitial)) && (
-                      <p className="text-xs font-medium text-muted">{t("edit")}</p>
-                    )}
-                    <div className="flex items-baseline gap-2.5">
-                      <AnimatePresence mode="wait">
-                        <motion.p
-                          key={unitPrice}
-                          initial={{ opacity: 0, y: -6 }}
-                          animate={{ opacity: 1, y: 0 }}
-                          exit={{ opacity: 0, y: 6 }}
-                          transition={{ duration: 0.16 }}
-                          className="text-lg font-black tabular-nums text-kun-products-forest sm:text-xl"
-                        >
-                          {formatVnd(unitPrice)}
-                        </motion.p>
-                      </AnimatePresence>
-                      {hasDiscount && (
-                        <p className="text-xs text-muted line-through sm:text-sm">{formatVnd(basePrice)}</p>
+                    <div className="min-w-0 flex-1 space-y-1.5">
+                      <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-muted">
+                        {getDisplayName(resolvedProduct.category, locale)}
+                      </p>
+                      <h2 className="text-base font-semibold leading-snug text-foreground sm:text-xl">
+                        {displayName}
+                      </h2>
+                      {(isEditMode || (isGroupOrderMode && groupInitial)) && (
+                        <p className="text-xs font-medium text-muted">{t("edit")}</p>
                       )}
+                      <div className="flex items-baseline gap-2.5">
+                        <AnimatePresence mode="wait">
+                          <motion.p
+                            key={unitPayable}
+                            initial={{ opacity: 0, y: -6 }}
+                            animate={{ opacity: 1, y: 0 }}
+                            exit={{ opacity: 0, y: 6 }}
+                            transition={{ duration: 0.16 }}
+                            className="text-lg font-black tabular-nums text-kun-products-forest sm:text-xl"
+                          >
+                            {formatVnd(unitPayable)}
+                          </motion.p>
+                        </AnimatePresence>
+                        {(unitFree > 0 || hasDiscount) && (
+                          <p className="text-xs text-muted line-through sm:text-sm">
+                            {formatVnd(unitFree > 0 ? unitPrice : basePrice)}
+                          </p>
+                        )}
+                      </div>
                     </div>
-                  </div>
                   </div>
 
                   {getDisplayDescription(resolvedProduct, locale) && (
@@ -415,40 +490,147 @@ export function ProductQuickAddModal({
                   )}
 
                   <div className="my-4 h-px bg-black/[0.06]" />
+                  {activePromos.map((p) => {
+                    const overPrice = p.maxDrinkPrice > 0 && cupBase > p.maxDrinkPrice;
+                    const blocked = !overPrice && owner === "upsize" && toppings.length > 0;
+                    const rules = [
+                      p.maxDrinkPrice > 0 && t("home_upgrade_cond_price", { amount: formatVnd(p.maxDrinkPrice) }),
+                      t("home_upgrade_cond_cups", { count: p.maxCupsPerOrder }),
+                      !promoChannel &&
+                      p.channels.length > 0 &&
+                      t("home_upgrade_channels", {
+                        list: p.channels.map((c) => t(`home_upgrade_channel_${c}` as "home_upgrade_channel_delivery")).join(" · "),
+                      }),
+                    ].filter(Boolean) as string[];
+                    const chips = [
+                      p.freeUpsize && { key: "upsize", icon: <ChevronsUp className="size-3.5" />, label: t("home_upgrade_benefit_upsize"), cap: p.maxUpsizeValue, on: free.upsize > 0 },
+                      p.freeTopping && { key: "topping", icon: <Plus className="size-3.5" />, label: t("home_upgrade_benefit_topping"), cap: p.maxToppingValue, on: free.topping > 0 },
+                    ].filter(Boolean) as Array<{ key: string; icon: React.ReactNode; label: string; cap: number; on: boolean }>;
 
+                    type Line = { tone: "ok" | "warn" | "idle"; Icon: typeof Check; text: string };
+                    const lines: Line[] = overPrice
+                      ? [{ tone: "warn", Icon: AlertCircle, text: t("quickadd_promo_over_price", { amount: formatVnd(p.maxDrinkPrice) }) }]
+                      : limitReached
+                        ? [{ tone: "warn", Icon: AlertCircle, text: t("quickadd_promo_limit_reached", { count: p.maxCupsPerOrder }) }]
+                        : [
+                          lineSaved > 0
+                            ? {
+                              tone: "ok",
+                              Icon: Check,
+                              text:
+                                quantity > remainingOf(p)
+                                  ? t("quickadd_promo_status_applied_partial", { count: remainingOf(p), total: quantity, amount: formatVnd(lineSaved) })
+                                  : t("quickadd_promo_status_applied", { amount: formatVnd(lineSaved) }),
+                            }
+                            : { tone: "idle", Icon: Info, text: t("quickadd_promo_status_idle") },
+                          ...(blocked ? [{ tone: "idle" as const, Icon: Info, text: t("quickadd_promo_status_one_used") }] : []),
+                        ];
+                    const toneCls = { ok: "text-emerald-700", warn: "text-amber-700", idle: "text-foreground/50" };
+
+                    return (
+                      <div
+                        key={p.id}
+                        className="mb-4 overflow-hidden rounded-2xl bg-gradient-to-br from-[#fff9ec] via-white to-[#f0faf6] ring-1 ring-amber-200/70"
+                      >
+                        <div className="flex items-center gap-2.5 px-3.5 pt-3">
+                          <span className="flex size-8 shrink-0 items-center justify-center rounded-xl bg-[#1a3c34] text-white">
+                            <Gift className="size-4" />
+                          </span>
+                          <div className="min-w-0 flex-1">
+                            <p className="truncate text-[13px] font-semibold text-[#1a3c34]">{p.name}</p>
+                            {rules.length > 0 && <p className="text-[11px] leading-snug text-foreground/55">{rules.join(" · ")}</p>}
+                          </div>
+                          {p.endsAt && (
+                            <span className="shrink-0 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-semibold text-amber-800 ring-1 ring-amber-200">
+                              {t("home_upgrade_until", { date: new Date(p.endsAt).toLocaleDateString("vi-VN") })}
+                            </span>
+                          )}
+                        </div>
+
+                        <div className="mt-2.5 flex flex-wrap items-center gap-1.5 px-3.5">
+                          {chips.map((c, i) => (
+                            <Fragment key={c.key}>
+                              {i > 0 && !p.allowBoth && (
+                                <span className="text-[11px] font-medium text-foreground/45">{t("quickadd_promo_or")}</span>
+                              )}
+                              <span
+                                className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[12px] font-semibold ring-1 transition-colors ${c.on ? "bg-emerald-600 text-white ring-emerald-600" : "bg-white text-[#1a3c34] ring-[#1a3c34]/15"
+                                  }`}
+                              >
+                                {c.on ? <Check className="size-3.5" /> : c.icon}
+                                {c.label}
+                                {c.cap > 0 && (
+                                  <span className={`font-medium ${c.on ? "text-white/75" : "text-foreground/45"}`}>≤ {formatVnd(c.cap)}</span>
+                                )}
+                              </span>
+                            </Fragment>
+                          ))}
+                        </div>
+
+                        <div className="mt-2.5 space-y-1 border-t border-black/[0.05] bg-white/60 px-3.5 py-2">
+                          {lines.map((l, i) => (
+                            <p key={i} className={`flex items-start gap-1.5 text-[11px] font-medium leading-snug ${toneCls[l.tone]}`}>
+                              <l.Icon className="mt-px size-3.5 shrink-0" />
+                              {l.text}
+                            </p>
+                          ))}
+                        </div>
+                      </div>
+                    );
+                  })}
                   {/* Options */}
                   {optionGroups.length > 0 && (
                     <div className="space-y-4">
-                      {optionGroups.map((grp) => (
-                        <div key={grp.id} className="space-y-2">
-                          <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-muted">
-                            {getDisplayName(grp, locale)}
-                          </p>
-                          <div className="flex flex-wrap gap-2">
-                            {grp.values.map((v) => {
-                              const isSelected = selectedOptions[grp.name] === v.label;
-                              return (
-                                <button
-                                  key={v.label}
-                                  type="button"
-                                  onClick={() => setSelectedOptions((prev) => ({ ...prev, [grp.name]: v.label }))}
-                                  className={`inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-[13px] font-medium transition-all ${isSelected
-                                    ? "border-kun-products-forest bg-kun-products-forest/10 text-kun-products-forest"
-                                    : "border-black/10 bg-white text-foreground hover:border-black/20"
-                                    }`}
-                                >
-                                  {getValueLabel(v, locale)}
-                                  {v.priceDelta > 0 && (
-                                    <span className={`text-xs tabular-nums ${isSelected ? "text-kun-products-forest/70" : "text-muted"}`}>
-                                      +{formatVnd(v.priceDelta)}
-                                    </span>
-                                  )}
-                                </button>
-                              );
-                            })}
+                      {optionGroups.map((grp) => {
+                        const isSize = isSizeGroup(grp.name, grp.values.map((v) => v.label));
+                        return (
+                          <div key={grp.id} className="space-y-2">
+                            <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-muted">
+                              {getDisplayName(grp, locale)}
+                            </p>
+                            <div className="flex flex-wrap gap-2">
+                              {grp.values.map((v) => {
+                                const isSelected = selectedOptions[grp.name] === v.label;
+                                const shown = isSize ? sizeDeltaFor(v) : v.priceDelta;
+                                const reduced = shown < v.priceDelta;
+                                return (
+                                  <button
+                                    key={v.label}
+                                    type="button"
+                                    onClick={() => {
+                                      if (isSize && exclusive) {
+                                        if (owner === "topping") setFreePick("topping");
+                                        else if (v.priceDelta > 0 && sizeEligible(pricingPromos, cupBase, v.priceDelta)) setFreePick("upsize");
+                                      }
+                                      setSelectedOptions((prev) => ({ ...prev, [grp.name]: v.label }));
+                                    }}
+                                    className={`inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-[13px] font-medium transition-all ${isSelected
+                                      ? "border-kun-products-forest bg-kun-products-forest/10 text-kun-products-forest"
+                                      : "border-black/10 bg-white text-foreground hover:border-black/20"
+                                      }`}
+                                  >
+                                    {getValueLabel(v, locale)}
+                                    {v.priceDelta > 0 && (
+                                      <span className={`text-xs tabular-nums ${isSelected ? "text-kun-products-forest/70" : "text-muted"}`}>
+                                        {reduced && <s className="mr-1 opacity-60">+{formatVnd(v.priceDelta)}</s>}
+                                        {reduced ? (
+                                          shown === 0 ? (
+                                            <b className="font-bold text-emerald-600">{formatVnd(0)}</b>
+                                          ) : (
+                                            `+${formatVnd(shown)}`
+                                          )
+                                        ) : (
+                                          `+${formatVnd(v.priceDelta)}`
+                                        )}
+                                      </span>
+                                    )}
+                                  </button>
+                                );
+                              })}
+                            </div>
                           </div>
-                        </div>
-                      ))}
+                        );
+                      })}
                       <div className="my-3 h-px bg-black/[0.06]" />
                     </div>
                   )}
@@ -478,6 +660,8 @@ export function ProductQuickAddModal({
                       <div className="overscroll-contain rounded-xl grid grid-cols-1 gap-1.5">
                         {toppings.map((top) => {
                           const isActive = selectedToppings.has(top.id);
+                          const shownPrice = toppingPriceFor(top);
+                          const toppingReduced = shownPrice < top.price;
                           return (
                             <button
                               key={top.id}
@@ -501,7 +685,16 @@ export function ProductQuickAddModal({
                                 {getDisplayName(top, locale)}
                               </span>
                               <span className={`shrink-0 text-[12px] tabular-nums font-semibold ${isActive ? "text-kun-products-forest" : "text-muted"}`}>
-                                +{formatVnd(top.price)}
+                                {toppingReduced && <s className="mr-1 font-medium opacity-60">+{formatVnd(top.price)}</s>}
+                                {toppingReduced ? (
+                                  shownPrice === 0 ? (
+                                    <span className="text-emerald-600">{formatVnd(0)}</span>
+                                  ) : (
+                                    `+${formatVnd(shownPrice)}`
+                                  )
+                                ) : (
+                                  `+${formatVnd(top.price)}`
+                                )}
                               </span>
                             </button>
                           );
@@ -568,6 +761,11 @@ export function ProductQuickAddModal({
                           {formatVnd(totalPrice)}
                         </motion.p>
                       </AnimatePresence>
+                      {lineSaved > 0 && (
+                        <p className="text-[11px] font-semibold text-emerald-600">
+                          {t("quickadd_promo_saved", { amount: formatVnd(lineSaved) })}
+                        </p>
+                      )}
                     </div>
                   </div>
 

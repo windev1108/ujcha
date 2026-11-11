@@ -58,6 +58,13 @@ import {
   isRewardEligibleProduct,
   resolveStandardDrinkOptions,
 } from '../group-promo/group-reward-drink';
+import {
+  allocateFreeUpgradeLines,
+  FreeUpgradeService,
+  LineFree,
+  PromoLine,
+  sizeDeltaOf,
+} from '../free-upgrade/free-upgrade.service';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const HOST_REWARD_NOTE = '[Ly thưởng chủ nhóm 0đ]';
@@ -85,7 +92,6 @@ type PricingGroupInput = {
   shippingFeeMode: string;
 };
 
-
 function generateShortToken(): string {
   return randomBytes(9).toString('base64url').slice(0, 12);
 }
@@ -101,6 +107,14 @@ interface SetFulfillmentInput {
   shippingFeeMode?: string;
   scheduledDeliveryTime?: string | null;
 }
+type GroupPricingWithUpgrade = GroupPricing & {
+  freeUpgradeDiscount: number;
+  freeUpgradeName: string | null;
+  freeByItem: Record<string, LineFree>;
+  participants: Array<
+    GroupPricing['participants'][number] & { freeUpgradeShare: number }
+  >;
+};
 
 type GroupOrderFull = Prisma.GroupOrderGetPayload<{
   include: ReturnType<GroupOrderService['fullInclude']>;
@@ -123,6 +137,7 @@ export class GroupOrderService {
     private readonly pointService: PointService,
     private readonly chatService: ChatService,
     private readonly promoConfig: GroupPromoConfigService,
+    private readonly freeUpgrade: FreeUpgradeService,
   ) { }
 
   private fullInclude() {
@@ -150,7 +165,12 @@ export class GroupOrderService {
       address: { select: { id: true, fullAddress: true } },
       table: { select: { id: true, name: true, area: true } },
       order: {
-        select: { id: true, paymentCode: true, status: true, discountAmount: true },
+        select: {
+          id: true,
+          paymentCode: true,
+          status: true,
+          discountAmount: true,
+        },
       },
     } satisfies Prisma.GroupOrderInclude;
   }
@@ -164,7 +184,7 @@ export class GroupOrderService {
     go: PricingGroupInput,
     config?: GroupPromoConfig,
     fixedGroupDiscount?: number,
-  ): Promise<GroupPricing> {
+  ): Promise<GroupPricingWithUpgrade> {
     const cfg =
       config ??
       (go.orderId
@@ -174,7 +194,7 @@ export class GroupOrderService {
       fixedGroupDiscount === undefined
         ? await this.hostRewardInputs(go, cfg)
         : { candidates: [], limitReached: false };
-    return computeGroupPricing({
+    const pricing = computeGroupPricing({
       participants: go.participants.map((p) => ({
         id: p.id,
         isHost: p.isHost,
@@ -189,6 +209,94 @@ export class GroupOrderService {
       hostRewardLimitReached: reward.limitReached,
       fixedGroupDiscount,
     });
+    return this.withFreeUpgrades(go, pricing, fixedGroupDiscount === undefined);
+  }
+
+  private async withFreeUpgrades(
+    go: PricingGroupInput,
+    base: GroupPricing,
+    enabled: boolean,
+  ): Promise<GroupPricingWithUpgrade> {
+    const promos = enabled ? await this.freeUpgrade.listLiveFor('group') : [];
+    const none = (): GroupPricingWithUpgrade => ({
+      ...base,
+      freeUpgradeDiscount: 0,
+      freeUpgradeName: null,
+      freeByItem: {},
+      participants: base.participants.map((r) => ({
+        ...r,
+        freeUpgradeShare: 0,
+      })),
+    });
+    if (promos.length === 0) return none();
+
+    const parts = [...go.participants].sort(
+      (a, b) => a.joinedAt.getTime() - b.joinedAt.getTime(),
+    );
+    const productIds = [
+      ...new Set(parts.flatMap((p) => p.items.map((i) => i.productId))),
+    ];
+    if (productIds.length === 0) return none();
+    const products = await this.prisma.product.findMany({
+      where: { id: { in: productIds } },
+      select: { id: true, optionGroups: true },
+    });
+    const optionGroupsOf = new Map(products.map((p) => [p.id, p.optionGroups]));
+
+    const groups: PromoLine[][] = parts.map((p) =>
+      p.items.map((i) => {
+        const og = optionGroupsOf.get(i.productId);
+        const toppingPrices = (
+          Array.isArray(i.toppingsJson)
+            ? (i.toppingsJson as Array<{ price?: number }>)
+            : []
+        ).map((t) => Number(t?.price) || 0);
+        let sizeDelta = 0;
+        try {
+          sizeDelta = sizeDeltaOf(
+            og,
+            validateOptionsAndSurcharge(
+              og,
+              i.selectedOptions as Record<string, string>,
+            ).details,
+          );
+        } catch {
+          // Tuỳ chọn đã đổi sau khi thêm món → không áp ưu đãi cho món này.
+        }
+        return {
+          quantity: i.quantity,
+          unitPrice:
+            Number(i.unitPrice) + toppingPrices.reduce((s, x) => s + x, 0),
+          sizeDelta,
+          toppingPrices,
+        };
+      }),
+    );
+
+    const lines = allocateFreeUpgradeLines(groups, promos);
+    const shares = lines.map((g) => g.reduce((s, x) => s + x.total, 0));
+    const shareOf = new Map(parts.map((p, i) => [p.id, shares[i]]));
+    const freeByItem: Record<string, LineFree> = {};
+    parts.forEach((p, pi) =>
+      p.items.forEach((it, ii) => {
+        freeByItem[it.id] = lines[pi][ii];
+      }),
+    );
+
+    return {
+      ...base,
+      freeUpgradeDiscount: shares.reduce((s, x) => s + x, 0),
+      freeUpgradeName: promos[0]?.name ?? null,
+      freeByItem,
+      participants: base.participants.map((r) => {
+        const f = shareOf.get(r.participantId) ?? 0;
+        return {
+          ...r,
+          freeUpgradeShare: f,
+          contribution: Math.max(0, r.contribution - f),
+        };
+      }),
+    };
   }
 
   /**
@@ -229,7 +337,10 @@ export class GroupOrderService {
       const p = byId.get(item.productId);
       if (!p) continue;
       try {
-        const standard = resolveStandardDrinkOptions(p.optionGroups, undefined).surcharge;
+        const standard = resolveStandardDrinkOptions(
+          p.optionGroups,
+          undefined,
+        ).surcharge;
         const retailPrice = Number(effectiveBasePrice(p)) + standard;
         if (!isRewardEligibleProduct({ ...p, retailPrice }, rules)) continue;
         const selected = Number(
@@ -272,7 +383,9 @@ export class GroupOrderService {
         undefined,
         go.order ? Number(go.order.discountAmount) : undefined,
       );
-    const byParticipant = new Map(pricing.participants.map((r) => [r.participantId, r]));
+    const byParticipant = new Map(
+      pricing.participants.map((r) => [r.participantId, r]),
+    );
 
     return {
       id: go.id,
@@ -290,7 +403,11 @@ export class GroupOrderService {
       table: go.table,
       orderId: go.orderId,
       order: go.order
-        ? { id: go.order.id, paymentCode: go.order.paymentCode, status: go.order.status }
+        ? {
+          id: go.order.id,
+          paymentCode: go.order.paymentCode,
+          status: go.order.status,
+        }
         : null,
       pricing,
       pricingFinal: go.pricingSnapshot != null,
@@ -315,6 +432,9 @@ export class GroupOrderService {
           contribution: row?.contribution ?? participantItemsSubtotal(p.items),
           isEligible: row?.isEligible ?? false,
           amountDue: p.amountDue != null ? Number(p.amountDue) : null,
+          freeUpgradeShare:
+            (row as { freeUpgradeShare?: number } | undefined)
+              ?.freeUpgradeShare ?? 0,
           items: p.items.map((item) => ({
             id: item.id,
             productId: item.productId,
@@ -324,6 +444,8 @@ export class GroupOrderService {
             selectedOptions: item.selectedOptions,
             toppings: item.toppingsJson,
             note: item.note,
+            freeUpgrade: (pricing as { freeByItem?: Record<string, LineFree> })
+              .freeByItem?.[item.id] ?? { total: 0, upsize: 0, topping: 0 },
           })),
         };
       }),
@@ -806,7 +928,7 @@ export class GroupOrderService {
           product.discountPercent,
           globalDiscount,
         );
-        const basePrice = computeFinalPrice(product.price, discount);
+        const basePrice = computeFinalPrice(baseRaw, discount);
         const { surcharge, normalized } = validateOptionsAndSurcharge(
           product.optionGroups,
           item.selectedOptions,
@@ -1438,7 +1560,11 @@ export class GroupOrderService {
       where: { token },
       include: this.fullInclude(),
     });
-    return { token, state: await this.serialize(updated!), orderId: finalOrderId };
+    return {
+      token,
+      state: await this.serialize(updated!),
+      orderId: finalOrderId,
+    };
   }
 
   private async createFinalOrder(
@@ -1486,7 +1612,9 @@ export class GroupOrderService {
 
     // Order.discountAmount gồm cả ly thưởng để tổng đơn khớp; phần giảm nhóm lưu riêng.
     const discountAmount = new Prisma.Decimal(
-      pricing.groupDiscount + pricing.hostRewardDiscount,
+      pricing.groupDiscount +
+      pricing.hostRewardDiscount +
+      pricing.freeUpgradeDiscount,
     );
 
     // ── Resolve toạ độ giao hàng: ưu tiên addressId đã lưu, fallback inline ──
@@ -1561,7 +1689,8 @@ export class GroupOrderService {
         await tx.groupOrder.update({
           where: { id: go.id },
           data: {
-            promoConfigSnapshot: promoSnapshot as unknown as Prisma.InputJsonValue,
+            promoConfigSnapshot:
+              promoSnapshot as unknown as Prisma.InputJsonValue,
             pricingSnapshot: pricing as unknown as Prisma.InputJsonValue,
             groupDiscountAmount: new Prisma.Decimal(pricing.groupDiscount),
           },
@@ -1573,7 +1702,9 @@ export class GroupOrderService {
             redeemedProductId: pricing.hostReward.productId,
             redeemedAt: new Date(),
             status: 'redeemed' as const,
-            maxRetailPrice: new Prisma.Decimal(pricing.hostReward.maxRetailPrice),
+            maxRetailPrice: new Prisma.Decimal(
+              pricing.hostReward.maxRetailPrice,
+            ),
             eligibleProductIds: promoSnapshot.hostReward.eligibleProductIds,
             eligibleCategoryIds: promoSnapshot.hostReward.eligibleCategoryIds,
             revokedAt: null,
@@ -1648,6 +1779,7 @@ export class GroupOrderService {
       ...order,
       groupDiscount: pricing.groupDiscount,
       hostRewardDiscount: pricing.hostRewardDiscount,
+      freeUpgradeDiscount: pricing.freeUpgradeDiscount,
       appliedTier: pricing.appliedTier,
     };
   }

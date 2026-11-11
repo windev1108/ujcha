@@ -166,4 +166,5 @@ export const adminKeys = {
   groupOrderDetail: (token: string) => ["admin", "group-orders", token] as const,
   ingredients: ["admin", "ingredients"] as const,
   chat_widget: ["admin", "chat_widget"] as const,
+  freeUpgrades: ["admin", "free-upgrades"] as const,
 };

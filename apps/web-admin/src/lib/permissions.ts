@@ -23,6 +23,7 @@ export const PERMISSIONS = {
   SMS: "sms",
   SHIPPING: "shipping",
   GROUP_ORDERS: "group-orders",
+  FREE_UPGRADES: "free-upgrades",
   CHAT_WIDGET: "chat-widget"
 } as const;
 
@@ -54,6 +55,7 @@ export const ALL_PERMISSIONS: Permission[] = [
   "sms",
   "shipping",
   "group-orders",
+  "free-upgrades",
   "chat-widget"
 ];
 
@@ -82,6 +84,7 @@ export const PERMISSION_LABELS: Record<Permission, string> = {
   "shipping": "Phí vận chuyển",
   sms: "Nhật ký SMS",
   "group-orders": "Đơn nhóm",
+  "free-upgrades": "Chương trình ưu đãi",
   "chat-widget": "Cấu hình Chat",
 };
 

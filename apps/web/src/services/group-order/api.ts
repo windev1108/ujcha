@@ -14,6 +14,7 @@ export interface GroupOrderItem {
   selectedOptions: Record<string, string>
   toppings: Array<{ toppingId: string; name: string; price: number; nameTranslation?: Record<string, string> }>
   note: string | null
+  freeUpgrade?: { total: number; upsize: number; topping: number };
 }
 
 export interface GroupOrderParticipant {
@@ -37,6 +38,7 @@ export interface GroupOrderParticipant {
   shippingShare: number
   contribution: number
   isEligible: boolean
+  freeUpgradeShare?: number | null;
   items: GroupOrderItem[]
 }
 
@@ -80,6 +82,8 @@ export interface GroupPricing {
   itemsSubtotal: number
   groupDiscount: number
   hostRewardDiscount: number
+  freeUpgradeDiscount: number
+  freeUpgradeName?: string | null;
   shippingFee: number
   finalAmount: number
   appliedTier: Omit<GroupDiscountTier, 'maxDiscountAmount'> | null
@@ -114,6 +118,7 @@ export interface GroupPricing {
     groupDiscountShare: number
     shippingShare: number
     contribution: number
+    freeUpgradeShare: number
   }>
 }
 
