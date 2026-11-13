@@ -6,7 +6,7 @@ import Image from "next/image";
 import { useRouter } from "@/i18n/navigation";
 import { useTranslations, useLocale } from "next-intl";
 import { getDisplayName } from "@/lib/product-name";
-import { ArrowLeft, ChevronLeft, ChevronRight, MapPin, Package, ShoppingBag, Star, Truck, Utensils, Users, Loader2, RotateCcw } from "lucide-react";
+import { ArrowLeft, ChevronLeft, ChevronRight, MapPin, Package, ShoppingBag, Star, Truck, Utensils, Users, Loader2, RotateCcw, CheckCircle2, Wallet } from "lucide-react";
 import { Button } from "@heroui/react";
 import { useMyOrdersQuery, orderKeys } from "@/services/order/hooks";
 import { useOrderStatusSocket } from "@/hooks/useOrderStatusSocket";
@@ -96,6 +96,28 @@ const STATUS_STRIP: Record<OrderStatus, string> = {
 };
 
 const STATUS_ACTIVE: OrderStatus[] = ["pending", "confirmed", "preparing", "ready", "delivering"];
+
+function CollectionBadge({ c }: { c: NonNullable<UserOrder["collection"]> }) {
+  const t = useTranslations();
+  const done = c.paidCount === c.total;
+  const pct = c.totalAmount > 0 ? Math.min(100, Math.round((c.collectedAmount / c.totalAmount) * 100)) : 0;
+  return (
+    <div className={`mt-2.5 rounded-xl px-2.5 py-2 ring-1 ${done ? "bg-green-50 ring-green-200" : "bg-amber-50 ring-amber-200"}`}>
+      <div className="flex items-center justify-between gap-2 text-[11px] font-semibold">
+        <span className={`inline-flex items-center gap-1 ${done ? "text-green-700" : "text-amber-700"}`}>
+          {done ? <CheckCircle2 className="size-3.5" /> : <Wallet className="size-3.5" />}
+          {t("orders_collect_badge")}
+        </span>
+        <span className={`tabular-nums ${done ? "text-green-700" : "text-amber-700"}`}>
+          {formatVnd(c.collectedAmount)} / {formatVnd(c.totalAmount)} · {t("collect_progress_people", { paid: c.paidCount, total: c.total })}
+        </span>
+      </div>
+      <div className="mt-1.5 h-1 overflow-hidden rounded-full bg-black/6">
+        <div className={`h-full rounded-full ${done ? "bg-green-500" : "bg-amber-500"}`} style={{ width: `${pct}%` }} />
+      </div>
+    </div>
+  );
+}
 
 function OrderCard({ order, index = 0 }: { order: UserOrder; index?: number }) {
   const t = useTranslations();
@@ -232,7 +254,7 @@ function OrderCard({ order, index = 0 }: { order: UserOrder; index?: number }) {
             </p>
           </div>
         )}
-
+        {order.collection && order.collection.total > 0 && <CollectionBadge c={order.collection} />}
         {/* Row 4: Footer */}
         <div className="mt-3.5 flex items-center justify-between gap-3 border-t border-black/5 pt-3">
           {/* Type + date */}

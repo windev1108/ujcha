@@ -452,6 +452,28 @@ export class GroupOrderService {
     };
   }
 
+  async recoverHostSession(token: string, userId: string) {
+    const go = await this.prisma.groupOrder.findUnique({
+      where: { token },
+      select: {
+        hostUserId: true,
+        participants: {
+          where: { isHost: true },
+          take: 1,
+          select: { id: true, sessionToken: true },
+        },
+      },
+    });
+    if (!go) {
+      throw new NotFoundException({ message: 'Không tìm thấy đơn nhóm.', code: 'GROUP_ORDER_NOT_FOUND' });
+    }
+    const host = go.participants[0];
+    if (go.hostUserId !== userId || !host) {
+      throw new ForbiddenException({ message: 'Bạn không phải chủ nhóm.', code: 'GROUP_ORDER_NOT_HOST' });
+    }
+    return { sessionToken: host.sessionToken, participantId: host.id };
+  }
+
   async create(hostUserId: string, dto: CreateGroupOrderDto) {
     // One active group order per host — return the existing one instead of creating a duplicate.
     const existing = await this.prisma.groupOrder.findFirst({

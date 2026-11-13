@@ -199,7 +199,7 @@ export class OrderService {
     private readonly storeStatus: StoreStatusService,
     private readonly chatService: ChatService,
     private readonly freeUpgrade: FreeUpgradeService,
-  ) {}
+  ) { }
 
   calculateTotal(items: CreateOrderItemDto[]): Prisma.Decimal {
     let sum = new Prisma.Decimal(0);
@@ -313,8 +313,8 @@ export class OrderService {
               String(g?.name ?? ''),
               Array.isArray(g?.values)
                 ? g.values.map((v: any) =>
-                    typeof v === 'string' ? v : String(v?.label ?? ''),
-                  )
+                  typeof v === 'string' ? v : String(v?.label ?? ''),
+                )
                 : [],
             ),
           )
@@ -327,7 +327,7 @@ export class OrderService {
         normalized: optionsNormalized,
         details: optionDetails,
       } = skipOptionValidation
-        ? {
+          ? {
             surcharge: new Prisma.Decimal(0),
             normalized: {} as Record<string, string>,
             details: [] as {
@@ -337,7 +337,7 @@ export class OrderService {
               nameTranslation?: Record<string, string>;
             }[],
           }
-        : validateOptionsAndSurcharge(optionGroupsResolved, item.options);
+          : validateOptionsAndSurcharge(optionGroupsResolved, item.options);
       unit = unit.add(optionSurcharge);
 
       // Merge client-provided nameTranslation as fallback for option values the product record may lack.
@@ -639,8 +639,8 @@ export class OrderService {
       const vatAmount =
         vatPercent > 0
           ? new Prisma.Decimal(
-              Math.round((Number(finalAmount) * vatPercent) / 100),
-            )
+            Math.round((Number(finalAmount) * vatPercent) / 100),
+          )
           : new Prisma.Decimal(0);
       const vatRate = new Prisma.Decimal(vatPercent);
 
@@ -1090,23 +1090,32 @@ export class OrderService {
     const orderIds = orders.map((o) => o.id);
     const earnedMap = new Map<string, number>();
 
-    const [txns, groupLinks] = await Promise.all([
+    const [txns, groupLinks, collections] = await Promise.all([
       orderIds.length > 0
         ? this.prisma.pointTransaction.findMany({
-            where: {
-              userId,
-              type: PointTransactionType.earn,
-              source: PointSource.order,
-              referenceId: { in: orderIds },
-            },
-            select: { referenceId: true, amount: true },
-          })
+          where: {
+            userId,
+            type: PointTransactionType.earn,
+            source: PointSource.order,
+            referenceId: { in: orderIds },
+          },
+          select: { referenceId: true, amount: true },
+        })
         : Promise.resolve([]),
       orderIds.length > 0
         ? this.prisma.groupOrder.findMany({
-            where: { orderId: { in: orderIds } },
-            select: { orderId: true, token: true },
-          })
+          where: { orderId: { in: orderIds } },
+          select: { orderId: true, token: true },
+        })
+        : Promise.resolve([]),
+      orderIds.length > 0
+        ? this.prisma.groupCollection.findMany({
+          where: { groupOrder: { orderId: { in: orderIds } } },
+          select: {
+            groupOrder: { select: { orderId: true } },
+            entries: { select: { status: true, amount: true } },
+          },
+        })
         : Promise.resolve([]),
     ]);
 
@@ -1121,7 +1130,24 @@ export class OrderService {
     const groupOrderByOrderId = new Map(
       groupLinks.map((g) => [g.orderId, g.token] as [string | null, string]),
     );
-
+    const collectionByOrderId = new Map(
+      collections.flatMap((c) => {
+        const orderId = c.groupOrder.orderId;
+        if (!orderId) return [];
+        const paid = c.entries.filter((e) => e.status === 'paid');
+        return [
+          [
+            orderId,
+            {
+              collectedAmount: paid.reduce((s, e) => s + Number(e.amount), 0),
+              totalAmount: c.entries.reduce((s, e) => s + Number(e.amount), 0),
+              paidCount: paid.length,
+              total: c.entries.length,
+            },
+          ] as const,
+        ];
+      }),
+    );
     return {
       items: orders.map((o) =>
         withGuestAddressFallback({
@@ -1129,6 +1155,10 @@ export class OrderService {
           earnedPoints: earnedMap.get(o.id) ?? 0,
           isGroupOrder: groupOrderByOrderId.has(o.id),
           groupOrderToken: groupOrderByOrderId.get(o.id) ?? null,
+          collection:
+            o.userId === userId
+              ? (collectionByOrderId.get(o.id) ?? null)
+              : null,
         }),
       ),
       total,

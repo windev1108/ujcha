@@ -12,9 +12,6 @@ import {
   Clock,
   Copy,
   Crown,
-  Download,
-  ExternalLink,
-  FileSpreadsheet,
   Landmark,
   Loader2,
   QrCode,
@@ -38,14 +35,12 @@ import {
   claimGroupCollectionEntry,
   confirmGroupCollectionEntry,
   deleteGroupCollection,
-  downloadGroupCollectionXlsx,
   fetchGroupCollection,
   fetchGroupOrder,
+  fetchHostSession,
   fetchMyPayoutProfile,
   openGroupCollection,
-  publishGroupCollectionSheet,
   type GroupCollection,
-  type GroupCollectionQrMode,
   type GroupCollectionEntry,
   type GroupCollectionView,
   type GroupOrderState,
@@ -140,6 +135,19 @@ export function CollectRoomShell({ token }: { token: string }) {
     };
   }, [token, applyView]);
 
+  useEffect(() => {
+    if (!accessToken || !group || !user || (sessionToken && participantId)) return;
+    if (!group.participants.some((p) => p.isHost && p.userId === user.id)) return;
+    void fetchHostSession(token)
+      .then((s) => {
+        localStorage.setItem(SESSION_KEY(token), s.sessionToken);
+        localStorage.setItem(PARTICIPANT_KEY(token), s.participantId);
+        setSessionToken(s.sessionToken);
+        setParticipantId(s.participantId);
+      })
+      .catch(() => undefined);
+  }, [accessToken, group, user, sessionToken, participantId, token]);
+
   const collection = view?.collection ?? null;
   const myEntry = useMemo(
     () => collection?.entries.find((e) => e.participantId === me?.id) ?? null,
@@ -183,9 +191,7 @@ export function CollectRoomShell({ token }: { token: string }) {
 
   const host = group.participants.find((p) => p.isHost);
   const showSetup = isHost && view.canOpen && (!collection || editingBank);
-  const showSheet = !!collection && (isHost ? view.sheetsEnabled : !!collection.sheetUrl);
-  // Cột phải (desktop): bảng, SePay, xoá phòng — hoặc hướng dẫn khi đang tạo phòng.
-  const hasAside = collection ? showSheet || isHost : showSetup;
+  const hasAside = collection ? isHost : showSetup;
 
   return (
     <div className="container mx-auto max-w-2xl px-5 py-8 sm:py-12">
@@ -209,96 +215,81 @@ export function CollectRoomShell({ token }: { token: string }) {
         className={`grid gap-4 ${hasAside ? "lg:grid-cols-[minmax(0,1fr)_380px] lg:items-start xl:grid-cols-[minmax(0,1fr)_420px] xl:gap-5" : ""}`}
       >
         <div className="flex min-w-0 flex-col gap-4">
-        {showSetup && (
-          <SetupCard
-            initial={
-              collection
-                ? { bankCode: collection.bankCode, accountNumber: collection.accountNumber, accountName: collection.accountName }
-                : null
-            }
-            canLoadSaved={!!accessToken}
-            onCancel={collection ? () => setEditingBank(false) : undefined}
-            onSubmit={async (payload) => {
-              if (!sessionToken) return;
-              await run("setup", () => openGroupCollection(token, sessionToken, payload));
-              setEditingBank(false);
-            }}
-            busy={busyId === "setup"}
-          />
-        )}
-
-        {!collection && !showSetup && (
-          <div className="rounded-3xl border border-black/6 bg-white p-6 text-center shadow-[0_4px_20px_-8px_rgba(0,0,0,0.1)]">
-            <Clock className="mx-auto size-8 text-foreground/30" />
-            <p className="mt-3 text-base font-semibold text-foreground">
-              {view.canOpen ? t("collect_waiting_host") : t("collect_unavailable")}
-            </p>
-            <p className="mt-1 text-sm text-foreground/55">{t("collect_waiting_host_hint")}</p>
-          </div>
-        )}
-
-        {collection && (
-          <>
-            <ProgressCard
-              collection={collection}
-              isHost={isHost}
-              token={token}
-              sessionToken={sessionToken}
-              sheetsEnabled={view.sheetsEnabled}
-              onEditBank={() => setEditingBank(true)}
-            />
-
-            <AnimatePresence mode="wait">
-              {focusEntry && (
-                <PayCard
-                  key={focusEntry.id}
-                  entry={focusEntry}
-                  collection={collection}
-                  isMine={focusEntry.id === myEntry?.id}
-                  isHost={isHost}
-                  busy={busyId === focusEntry.id}
-                  onClaim={() => void run(focusEntry.id, () => claimGroupCollectionEntry(token, focusEntry.id))}
-                  onClose={isHost || focusEntry.id !== myEntry?.id ? () => setSelectedId(null) : undefined}
-                />
-              )}
-            </AnimatePresence>
-
-            <EntryList
-              collection={collection}
-              isHost={isHost}
-              myEntryId={myEntry?.id ?? null}
-              selectedId={focusEntry?.id ?? null}
-              busyId={busyId}
-              onSelect={(id) => setSelectedId((cur) => (cur === id ? null : id))}
-              onConfirm={(id, paid) => {
+          {showSetup && (
+            <SetupCard
+              initial={
+                collection
+                  ? { bankCode: collection.bankCode, accountNumber: collection.accountNumber, accountName: collection.accountName }
+                  : null
+              }
+              canLoadSaved={!!accessToken}
+              onCancel={collection ? () => setEditingBank(false) : undefined}
+              onSubmit={async (payload) => {
                 if (!sessionToken) return;
-                void run(id, () => confirmGroupCollectionEntry(token, sessionToken, id, paid));
+                await run("setup", () => openGroupCollection(token, sessionToken, payload));
+                setEditingBank(false);
               }}
+              busy={busyId === "setup"}
             />
-          </>
-        )}
+          )}
+
+          {!collection && !showSetup && (
+            <div className="rounded-3xl border border-black/6 bg-white p-6 text-center shadow-[0_4px_20px_-8px_rgba(0,0,0,0.1)]">
+              <Clock className="mx-auto size-8 text-foreground/30" />
+              <p className="mt-3 text-base font-semibold text-foreground">
+                {view.canOpen ? t("collect_waiting_host") : t("collect_unavailable")}
+              </p>
+              <p className="mt-1 text-sm text-foreground/55">{t("collect_waiting_host_hint")}</p>
+            </div>
+          )}
+
+          {collection && (
+            <>
+              <ProgressCard
+                collection={collection}
+                isHost={isHost}
+                hostName={host?.name ?? ""}
+                onEditBank={() => setEditingBank(true)}
+              />
+
+              <AnimatePresence mode="wait">
+                {focusEntry && (
+                  <PayCard
+                    key={focusEntry.id}
+                    entry={focusEntry}
+                    collection={collection}
+                    isMine={focusEntry.id === myEntry?.id}
+                    isHost={isHost}
+                    busy={busyId === focusEntry.id}
+                    onClaim={() => void run(focusEntry.id, () => claimGroupCollectionEntry(token, focusEntry.id))}
+                    onClose={isHost || focusEntry.id !== myEntry?.id ? () => setSelectedId(null) : undefined}
+                  />
+                )}
+              </AnimatePresence>
+
+              <EntryList
+                collection={collection}
+                isHost={isHost}
+                myEntryId={myEntry?.id ?? null}
+                selectedId={focusEntry?.id ?? null}
+                busyId={busyId}
+                onSelect={(id) => setSelectedId((cur) => (cur === id ? null : id))}
+                onConfirm={(id, paid) => {
+                  if (!sessionToken) return;
+                  void run(id, () => confirmGroupCollectionEntry(token, sessionToken, id, paid));
+                }}
+              />
+            </>
+          )}
         </div>
 
         <aside className="flex flex-col gap-4 lg:sticky lg:top-24">
           {!collection && showSetup && <HowItWorksCard />}
 
-          {collection && showSheet && (
-            <SheetCard
-              collection={collection}
-              isHost={isHost}
-              busy={busyId === "sheet"}
-              onPublish={(withQr, qrMode) => {
-                if (!sessionToken) return;
-                void run("sheet", () => publishGroupCollectionSheet(token, sessionToken, withQr, qrMode));
-              }}
-            />
-          )}
-
           {collection && isHost && accessToken && <AutoConfirmCard collection={collection} />}
 
           {collection && isHost && (
             <DeleteRoomCard
-              hasSheet={!!collection.sheetUrl}
               busy={busyId === "delete"}
               onDelete={() => {
                 if (!sessionToken) return;
@@ -355,7 +346,7 @@ function HowItWorksCard() {
   );
 }
 
-function DeleteRoomCard({ hasSheet, busy, onDelete }: { hasSheet: boolean; busy: boolean; onDelete: () => void }) {
+function DeleteRoomCard({ busy, onDelete }: { busy: boolean; onDelete: () => void }) {
   const t = useTranslations();
   const [confirming, setConfirming] = useState(false);
 
@@ -378,9 +369,7 @@ function DeleteRoomCard({ hasSheet, busy, onDelete }: { hasSheet: boolean; busy:
       className="rounded-3xl border border-red-200 bg-red-50/60 p-5 sm:p-6"
     >
       <p className="text-base font-semibold text-foreground">{t("collect_delete_confirm_title")}</p>
-      <p className="mt-1 text-sm text-foreground/65">
-        {hasSheet ? t("collect_delete_confirm_desc_sheet") : t("collect_delete_confirm_desc")}
-      </p>
+      <p className="mt-1 text-sm text-foreground/65">{t("collect_delete_confirm_desc")}</p>
       <div className="mt-4 flex gap-2">
         <button
           type="button"
@@ -531,56 +520,34 @@ function SetupCard({
 function ProgressCard({
   collection,
   isHost,
-  token,
-  sessionToken,
-  sheetsEnabled,
+  hostName,
   onEditBank,
 }: {
   collection: GroupCollection;
   isHost: boolean;
-  token: string;
-  sessionToken: string | null;
-  sheetsEnabled: boolean;
+  hostName: string;
   onEditBank: () => void;
 }) {
   const t = useTranslations();
   const { copied, copy } = useCopy();
-  const [downloading, setDownloading] = useState(false);
   const total = collection.entries.length;
   const done = total > 0 && collection.paidCount === total;
   const pct = collection.totalAmount > 0 ? Math.min(100, Math.round((collection.collectedAmount / collection.totalAmount) * 100)) : 0;
-  // Có bảng Google Sheets thì gửi bảng — thành viên chuyển khoản và tick ngay trên đó.
-  const url = collection.sheetUrl ?? (typeof window !== "undefined" ? window.location.href : "");
+  const url = typeof window !== "undefined" ? `${window.location.origin}${window.location.pathname}` : "";
 
   const share = async () => {
-    const text = collection.sheetUrl ? t("collect_share_text_sheet") : t("collect_share_text");
-    if (navigator.share) {
+    const title = t("collect_share_title", { name: hostName });
+    const text = t("collect_share_text");
+    if (typeof navigator !== "undefined" && navigator.share) {
       try {
-        await navigator.share({ title: t("collect_title"), text, url });
+        await navigator.share({ title, text, url });
         return;
-      } catch {
-        return;
+      } catch (err) {
+        if ((err as DOMException)?.name === "AbortError") return; // người dùng đóng khung chia sẻ
       }
     }
-    await copy("link", `${text} ${url}`);
-  };
-
-  const download = async () => {
-    if (!sessionToken) return;
-    setDownloading(true);
-    try {
-      const blob = await downloadGroupCollectionXlsx(token, sessionToken);
-      const href = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = href;
-      a.download = `thu-tien-nhom-${token}.xlsx`;
-      a.click();
-      URL.revokeObjectURL(href);
-    } catch {
-      toast.error(t("collect_error"));
-    } finally {
-      setDownloading(false);
-    }
+    // Trình duyệt không hỗ trợ (vd. Firefox desktop) hoặc chia sẻ lỗi → sao chép lời mời kèm link.
+    await copy("link", `${title}\n${text}\n${url}`);
   };
 
   return (
@@ -608,40 +575,40 @@ function ProgressCard({
       {done && <p className="mt-2 text-sm font-semibold text-emerald-700">{t("collect_all_done")}</p>}
 
       <div className="mt-4 md:flex md:items-center md:gap-3">
-      <div className="flex min-w-0 items-center gap-2 rounded-2xl bg-[#f7f7f7] px-4 py-3 text-sm md:h-11 md:flex-1 md:py-0">
-        <Landmark className="size-4 shrink-0 text-foreground/45" />
-        <span className="min-w-0 flex-1 truncate text-foreground/75">
-          {bankLabel(collection.bankCode)} · <span className="font-semibold tabular-nums text-foreground">{collection.accountNumber}</span>
-          {collection.accountName && <span className="text-foreground/50"> · {collection.accountName}</span>}
-        </span>
-        {isHost && (
-          <button type="button" onClick={onEditBank} className="shrink-0 text-xs font-semibold text-[#1a3c34] hover:underline">
-            {t("collect_edit_bank")}
-          </button>
-        )}
-      </div>
-
-      {isHost && (
-        <div className="mt-4 flex shrink-0 flex-wrap gap-2 md:mt-0">
-          <button
-            type="button"
-            onClick={() => void share()}
-            className="inline-flex h-11 items-center gap-1.5 rounded-full bg-[#1a3c34] px-5 text-[15px] font-semibold text-white hover:opacity-90"
-          >
-            {copied === "link" ? <Check className="size-4" /> : <Share2 className="size-4" />}
-            {copied === "link" ? t("group_copied") : t("collect_share_cta")}
-          </button>
-          {!sheetsEnabled && <button
-            type="button"
-            onClick={() => void download()}
-            disabled={downloading}
-            className="inline-flex h-11 items-center gap-1.5 rounded-full border border-black/16 bg-white px-5 text-[15px] font-semibold text-foreground hover:bg-black/4 disabled:opacity-60"
-          >
-            {downloading ? <Loader2 className="size-4 animate-spin" /> : <Download className="size-4" />}
-            {t("collect_download_excel")}
-          </button>}
+        <div className="flex min-w-0 items-center gap-2 rounded-2xl bg-[#f7f7f7] px-4 py-3 text-sm md:h-11 md:flex-1 md:py-0">
+          <Landmark className="size-4 shrink-0 text-foreground/45" />
+          <span className="min-w-0 flex-1 truncate text-foreground/75">
+            {bankLabel(collection.bankCode)} · <span className="font-semibold tabular-nums text-foreground">{collection.accountNumber}</span>
+            {collection.accountName && <span className="text-foreground/50"> · {collection.accountName}</span>}
+          </span>
+          {isHost && (
+            <button type="button" onClick={onEditBank} className="shrink-0 text-xs font-semibold text-[#1a3c34] hover:underline">
+              {t("collect_edit_bank")}
+            </button>
+          )}
         </div>
-      )}
+
+        {isHost && (
+          <div className="mt-4 flex shrink-0 flex-wrap gap-2 md:mt-0">
+            <button
+              type="button"
+              onClick={() => void share()}
+              className="inline-flex h-11 items-center gap-1.5 rounded-full bg-[#1a3c34] px-5 text-[15px] font-semibold text-white hover:opacity-90"
+            >
+              {copied === "link" ? <Check className="size-4" /> : <Share2 className="size-4" />}
+              {copied === "link" ? t("group_copied") : t("collect_share_cta")}
+            </button>
+            {/* <button
+              type="button"
+              onClick={() => void download()}
+              disabled={downloading}
+              className="inline-flex h-11 items-center gap-1.5 rounded-full border border-black/16 bg-white px-5 text-[15px] font-semibold text-foreground hover:bg-black/4 disabled:opacity-60"
+            >
+              {downloading ? <Loader2 className="size-4 animate-spin" /> : <Download className="size-4" />}
+              {t("collect_download_excel")}
+            </button> */}
+          </div>
+        )}
       </div>
       {isHost && (
         <p className="mt-3 text-xs text-foreground/45">
@@ -710,8 +677,8 @@ function SheetCard({
               ? collection.autoConfirm ? t("collect_sheet_desc_ready_auto") : t("collect_sheet_desc_ready")
               : collection.sheetDeletedAt
                 ? t("collect_sheet_desc_cleaned", {
-                    date: new Date(collection.sheetDeletedAt).toLocaleDateString("vi-VN"),
-                  })
+                  date: new Date(collection.sheetDeletedAt).toLocaleDateString("vi-VN"),
+                })
                 : t("collect_sheet_desc")}
           </p>
         </div>
@@ -759,14 +726,12 @@ function SheetCard({
                       if (url) onPublish(withQr, m.value);
                       else setDraftMode(m.value);
                     }}
-                    className={`flex items-start gap-3 rounded-2xl border p-3.5 text-left transition-colors disabled:opacity-60 ${
-                      active ? "border-[#1a3c34] bg-[#f0faf6]" : "border-black/10 bg-white hover:border-black/16"
-                    }`}
+                    className={`flex items-start gap-3 rounded-2xl border p-3.5 text-left transition-colors disabled:opacity-60 ${active ? "border-[#1a3c34] bg-[#f0faf6]" : "border-black/10 bg-white hover:border-black/16"
+                      }`}
                   >
                     <span
-                      className={`mt-0.5 flex size-4 shrink-0 items-center justify-center rounded-full border-2 ${
-                        active ? "border-[#1a3c34]" : "border-black/20"
-                      }`}
+                      className={`mt-0.5 flex size-4 shrink-0 items-center justify-center rounded-full border-2 ${active ? "border-[#1a3c34]" : "border-black/20"
+                        }`}
                     >
                       {active && <span className="size-2 rounded-full bg-[#1a3c34]" />}
                     </span>
@@ -878,58 +843,58 @@ export function PayCard({
           </div>
 
           <div className="mt-4 space-y-4 @xl:mt-0">
-          <p className="hidden text-sm text-foreground/65 @xl:block">{t("collect_pay_step_scan")}</p>
-          <div className="divide-y divide-black/6 rounded-2xl border border-black/6">
-            {[
-              { key: "bank", label: t("collect_pay_bank"), value: bankLabel(collection.bankCode), copyValue: null },
-              { key: "acc", label: t("collect_pay_account"), value: collection.accountNumber, copyValue: collection.accountNumber },
-              { key: "holder", label: t("collect_pay_holder"), value: collection.accountName, copyValue: null },
-              { key: "amount", label: t("collect_pay_amount"), value: fmtVnd(entry.amount), copyValue: String(Math.round(entry.amount)) },
-              { key: "content", label: t("collect_pay_content"), value: entry.transferContent, copyValue: entry.transferContent },
-            ].map((row) => (
-              <div key={row.key} className="flex items-center gap-3 px-4 py-2.5 text-sm">
-                <span className="w-20 shrink-0 text-foreground/50">{row.label}</span>
-                <span className="min-w-0 flex-1 break-words font-semibold tabular-nums text-foreground">{row.value}</span>
-                {row.copyValue && (
-                  <button
-                    type="button"
-                    onClick={() => void copy(row.key, row.copyValue!)}
-                    aria-label={t("collect_copy")}
-                    className="inline-flex h-8 shrink-0 items-center gap-1 rounded-full bg-surface-card px-2.5 text-xs font-semibold text-foreground/70 hover:bg-black/8 sm:px-3"
-                  >
-                    {copied === row.key ? <Check className="size-3.5 text-emerald-600" /> : <Copy className="size-3.5" />}
-                    <span className="hidden sm:inline">{copied === row.key ? t("group_copied") : t("collect_copy")}</span>
-                  </button>
-                )}
-              </div>
-            ))}
-          </div>
-
-          {collection.autoConfirm && (
-            <p className="flex items-start gap-2 rounded-2xl bg-[#f0faf6] px-4 py-3 text-sm text-[#1a3c34]">
-              <Zap className="mt-0.5 size-4 shrink-0" />
-              {t("collect_pay_auto_hint")}
-            </p>
-          )}
-
-          {entry.status === "claimed" ? (
-            <div className="flex items-center justify-center gap-2 rounded-full bg-blue-50 px-4 py-3 text-sm font-semibold text-blue-700 ring-1 ring-blue-200">
-              <Loader2 className="size-4 animate-spin" />{" "}
-              {collection.autoConfirm ? t("collect_pay_waiting_bank") : t("collect_pay_waiting_host")}
+            <p className="hidden text-sm text-foreground/65 @xl:block">{t("collect_pay_step_scan")}</p>
+            <div className="divide-y divide-black/6 rounded-2xl border border-black/6">
+              {[
+                { key: "bank", label: t("collect_pay_bank"), value: bankLabel(collection.bankCode), copyValue: null },
+                { key: "acc", label: t("collect_pay_account"), value: collection.accountNumber, copyValue: collection.accountNumber },
+                { key: "holder", label: t("collect_pay_holder"), value: collection.accountName, copyValue: null },
+                { key: "amount", label: t("collect_pay_amount"), value: fmtVnd(entry.amount), copyValue: String(Math.round(entry.amount)) },
+                { key: "content", label: t("collect_pay_content"), value: entry.transferContent, copyValue: entry.transferContent },
+              ].map((row) => (
+                <div key={row.key} className="flex items-center gap-3 px-4 py-2.5 text-sm">
+                  <span className="w-20 shrink-0 text-foreground/50">{row.label}</span>
+                  <span className="min-w-0 flex-1 break-words font-semibold tabular-nums text-foreground">{row.value}</span>
+                  {row.copyValue && (
+                    <button
+                      type="button"
+                      onClick={() => void copy(row.key, row.copyValue!)}
+                      aria-label={t("collect_copy")}
+                      className="inline-flex h-8 shrink-0 items-center gap-1 rounded-full bg-surface-card px-2.5 text-xs font-semibold text-foreground/70 hover:bg-black/8 sm:px-3"
+                    >
+                      {copied === row.key ? <Check className="size-3.5 text-emerald-600" /> : <Copy className="size-3.5" />}
+                      <span className="hidden sm:inline">{copied === row.key ? t("group_copied") : t("collect_copy")}</span>
+                    </button>
+                  )}
+                </div>
+              ))}
             </div>
-          ) : (
-            !isHost && (
-              <button
-                type="button"
-                onClick={onClaim}
-                disabled={busy}
-                className="inline-flex h-12 w-full items-center justify-center gap-2 rounded-full bg-[#1a3c34] px-6 text-[15px] font-semibold text-white transition-opacity hover:opacity-90 disabled:opacity-60"
-              >
-                {busy ? <Loader2 className="size-4 animate-spin" /> : <CheckCircle2 className="size-4" />}
-                {t("collect_pay_claim")}
-              </button>
-            )
-          )}
+
+            {collection.autoConfirm && (
+              <p className="flex items-start gap-2 rounded-2xl bg-[#f0faf6] px-4 py-3 text-sm text-[#1a3c34]">
+                <Zap className="mt-0.5 size-4 shrink-0" />
+                {t("collect_pay_auto_hint")}
+              </p>
+            )}
+
+            {entry.status === "claimed" ? (
+              <div className="flex items-center justify-center gap-2 rounded-full bg-blue-50 px-4 py-3 text-sm font-semibold text-blue-700 ring-1 ring-blue-200">
+                <Loader2 className="size-4 animate-spin" />{" "}
+                {collection.autoConfirm ? t("collect_pay_waiting_bank") : t("collect_pay_waiting_host")}
+              </div>
+            ) : (
+              !isHost && (
+                <button
+                  type="button"
+                  onClick={onClaim}
+                  disabled={busy}
+                  className="inline-flex h-12 w-full items-center justify-center gap-2 rounded-full bg-[#1a3c34] px-6 text-[15px] font-semibold text-white transition-opacity hover:opacity-90 disabled:opacity-60"
+                >
+                  {busy ? <Loader2 className="size-4 animate-spin" /> : <CheckCircle2 className="size-4" />}
+                  {t("collect_pay_claim")}
+                </button>
+              )
+            )}
           </div>
         </div>
       )}

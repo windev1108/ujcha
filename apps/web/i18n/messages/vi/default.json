@@ -1667,7 +1667,7 @@
   "otp_status_delivered": "Tin nhắn đã tới! Hãy nhập mã gồm 6 số",
   "otp_status_failed": "Gửi tin nhắn thất bại. Vui lòng bấm \"Gửi lại mã\"",
   "otp_status_patience": "Tin nhắn có thể mất 1–2 phút do nhà mạng. Vui lòng kiên nhẫn chờ, đừng bấm gửi lại và đừng đóng trang này. Mã sẽ có hiệu lực kể từ lúc tin nhắn được gửi đi.",
-  "home_upgrade_eyebrow": "Ưu đãi nâng cấp",
+  "home_upgrade_eyebrow": "Ưu đãi đang diễn ra",
   "home_upgrade_desc_upsize": "Miễn phí nâng size cho ly đủ điều kiện.",
   "home_upgrade_desc_topping":"Tặng 1 topping miễn phí cho ly đủ điều kiện.",
   "home_upgrade_max_price": "Áp dụng cho ly từ {amount} trở xuống.",
@@ -1696,5 +1696,14 @@
   "quickadd_promo_status_applied_partial": "Áp dụng cho {count}/{total} ly: -{amount}",
   "quickadd_promo_status_one_used": "Mỗi ly chỉ nhận 1 ưu đãi, đang dùng cho upsize. Chọn size nhỏ hơn để nhận topping miễn phí.",
   "home_upgrade_desc_either": "Chọn nâng size hoặc 1 topping miễn phí cho ly đủ điều kiện.",
-  "quickadd_promo_limit_reached": "Đơn này đã dùng hết {count} ly được ưu đãi, món này tính giá bình thường"
+  "quickadd_promo_limit_reached": "Đơn này đã dùng hết {count} ly được ưu đãi, món này tính giá bình thường",
+  "home_upgrade_free": "Miễn phí",
+  "home_upgrade_days_left": "Còn {count} ngày",
+  "quickadd_promo_pick_one": "Chọn 1 ưu đãi miễn phí cho ly này",
+  "quickadd_promo_hint_upsize": "Chọn size lớn hơn để được upsize miễn phí",
+  "quickadd_promo_hint_topping": "Chọn topping để được tặng miễn phí",
+  "quickadd_promo_cups_left": "Còn {left}/{max} ly được ưu đãi trong đơn",
+  "orders_collect_badge": "Thu tiền",
+  "collect_share_title": "{name} mời bạn trả tiền đơn nhóm",
+  "collect_share_text_generic": "Mở link, chọn tên của bạn rồi quét QR để trả lại phần của mình nhé."
 }

@@ -29,7 +29,6 @@ import {
   KickParticipantDto,
   LockGroupOrderDto,
   OpenCollectionDto,
-  PublishCollectionSheetDto,
   PaymentActionDto,
   SessionActionDto,
   SetFulfillmentDto,
@@ -83,6 +82,11 @@ export class GroupOrderController {
     return this.service.findByToken(token);
   }
 
+  @UseGuards(JwtAuthGuard)
+  @Get(':token/host-session')
+  recoverHostSession(@Param('token') token: string, @Req() req: any) {
+    return this.service.recoverHostSession(token, req.user.userId as string);
+}
   @UseGuards(OptionalJwtAuthGuard)
   @Post(':token/join')
   @HttpCode(200)
@@ -313,15 +317,6 @@ export class GroupOrderController {
   @HttpCode(200)
   deleteCollection(@Param('token') token: string, @Body() dto: SessionActionDto) {
     return this.collections.remove(token, dto.sessionToken);
-  }
-
-  @Post(':token/collection/sheet')
-  @HttpCode(200)
-  publishCollectionSheet(
-    @Param('token') token: string,
-    @Body() dto: PublishCollectionSheetDto,
-  ) {
-    return this.collections.publishSheet(token, dto.sessionToken, dto.withQr, dto.qrMode);
   }
 
   @Get(':token/collection/export')

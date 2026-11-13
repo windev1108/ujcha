@@ -7,6 +7,7 @@ import { PerksHub } from "@/app/[locale]/(landing)/components/PerksHub";
 import { PromoBanner } from "@/app/[locale]/(landing)/components/PromoBanner";
 import { ReviewShowcaseSection } from "@/app/[locale]/(landing)/components/ReviewShowcaseSection";
 import { OG_IMAGE, SITE_URL, absoluteUrl, buildMetadata } from "@/lib/seo";
+import { FreeUpgradeSection } from "./components/FreeUpgradeBannerCard";
 
 export async function generateMetadata(): Promise<Metadata> {
   const t = await getTranslations();

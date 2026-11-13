@@ -14,7 +14,7 @@ function fmt(n: number) {
   return new Intl.NumberFormat("vi-VN").format(Math.round(n));
 }
 
-function fmtDate(iso: string, locale: string) {
+export function fmtDate(iso: string, locale: string) {
   return new Date(iso).toLocaleDateString(locale === "en" ? "en-GB" : "vi-VN", {
     day: "2-digit",
     month: "2-digit",
@@ -32,7 +32,7 @@ function AnimatedCount({ target, suffix = "" }: { target: number; suffix?: strin
   return <motion.span>{display}</motion.span>;
 }
 
-function useCountdown(endAt: string) {
+export function useCountdown(endAt: string) {
   const calc = () => {
     const diff = Math.max(0, new Date(endAt).getTime() - Date.now());
     return {
@@ -52,7 +52,7 @@ function useCountdown(endAt: string) {
   return cd;
 }
 
-function CountdownUnit({ value, label }: { value: number; label: string }) {
+export function CountdownUnit({ value, label }: { value: number; label: string }) {
   return (
     <div className="flex flex-col items-center gap-0.5">
       <NumberFlow
@@ -66,12 +66,41 @@ function CountdownUnit({ value, label }: { value: number; label: string }) {
     </div>
   );
 }
+export function CountdownBar({ endAt, note }: { endAt: string; note?: string }) {
+  const t = useTranslations();
+  const locale = useLocale();
+  const countdown = useCountdown(endAt);
+  if (countdown.expired) return null;
 
+  const pluralLabel = (key: "day" | "hour" | "minute" | "second", value: number) =>
+    locale === "en" && value !== 1 ? t(key) + "s" : t(key);
+
+  return (
+    <div className="flex flex-wrap items-center gap-3 rounded-xl border border-white/10 bg-white/5 px-4 py-3">
+      <span className="shrink-0 text-[10px] font-semibold uppercase tracking-wider text-white/40">
+        {t("it_ends_in")}
+      </span>
+      <div className="flex items-end gap-2">
+        {countdown.days > 0 && (
+          <>
+            <CountdownUnit value={countdown.days} label={pluralLabel("day", countdown.days)} />
+            <span className="pb-4 text-lg text-white/25">:</span>
+          </>
+        )}
+        <CountdownUnit value={countdown.hours} label={pluralLabel("hour", countdown.hours)} />
+        <span className="pb-4 text-lg text-white/25">:</span>
+        <CountdownUnit value={countdown.minutes} label={pluralLabel("minute", countdown.minutes)} />
+        <span className="pb-4 text-lg text-white/25">:</span>
+        <CountdownUnit value={countdown.seconds} label={pluralLabel("second", countdown.seconds)} />
+      </div>
+      {note && <span className="hidden shrink-0 text-[10px] text-white/25 sm:ml-auto sm:block">{note}</span>}
+    </div>
+  );
+}
 export function CampaignBannerCard({ campaign }: { campaign: ActiveCampaign }) {
   const t = useTranslations();
   const locale = useLocale();
   const router = useRouter();
-  const countdown = useCountdown(campaign.endAt);
 
   // Campaign lặp lại: hiện lịch thay cho ngày hết hạn (endAt chỉ là hết đợt hôm nay).
   const schedule = (() => {
@@ -80,17 +109,14 @@ export function CampaignBannerCard({ campaign }: { campaign: ActiveCampaign }) {
       campaign.recurrence === "daily"
         ? t("campaign_every_day")
         : t("campaign_every_weekdays", {
-            days: (campaign.weekdays ?? []).map((d) => t(`weekday_short_${d}` as "weekday_short_1")).join(", "),
-          });
+          days: (campaign.weekdays ?? []).map((d) => t(`weekday_short_${d}` as "weekday_short_1")).join(", "),
+        });
     return campaign.dailyStart && campaign.dailyEnd ? `${days} · ${campaign.dailyStart}–${campaign.dailyEnd}` : days;
   })();
 
   const campaignPct = parseFloat(campaign.earnPercent);
   const basePct = parseFloat(campaign.baseEarnPercent);
   const bonusPct = campaignPct - basePct;
-
-  const pluralLabel = (key: "day" | "hour" | "minute" | "second", value: number) =>
-    locale === "en" && value !== 1 ? t(key) + "s" : t(key);
 
   const flowSteps = [
     { icon: ShoppingBag, label: t("order") },
@@ -174,29 +200,10 @@ export function CampaignBannerCard({ campaign }: { campaign: ActiveCampaign }) {
               </Button>
             </div>
 
-            {!countdown.expired && (
-              <div className="flex flex-wrap items-center gap-3 rounded-xl border border-white/10 bg-white/5 px-4 py-3">
-                <span className="shrink-0 text-[10px] font-semibold uppercase tracking-wider text-white/40">
-                  {t("it_ends_in")}
-                </span>
-                <div className="flex items-end gap-2">
-                  {countdown.days > 0 && (
-                    <>
-                      <CountdownUnit value={countdown.days} label={pluralLabel("day", countdown.days)} />
-                      <span className="pb-4 text-lg text-white/25">:</span>
-                    </>
-                  )}
-                  <CountdownUnit value={countdown.hours} label={pluralLabel("hour", countdown.hours)} />
-                  <span className="pb-4 text-lg text-white/25">:</span>
-                  <CountdownUnit value={countdown.minutes} label={pluralLabel("minute", countdown.minutes)} />
-                  <span className="pb-4 text-lg text-white/25">:</span>
-                  <CountdownUnit value={countdown.seconds} label={pluralLabel("second", countdown.seconds)} />
-                </div>
-                <span className="hidden sm:ml-auto sm:block text-[10px] text-white/25 shrink-0">
-                  {schedule ?? `${t("expiry_label")} ${fmtDate(campaign.endAt, locale)}`}
-                </span>
-              </div>
-            )}
+            <CountdownBar
+              endAt={campaign.endAt}
+              note={schedule ?? `${t("expiry_label")} ${fmtDate(campaign.endAt, locale)}`}
+            />
           </div>
         </div>
 

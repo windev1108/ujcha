@@ -94,7 +94,7 @@ export function ProductQuickAddModal({
   const resolvedProduct: ModalProduct | null = product ?? editItem?.product ?? null;
   const cartUsed = useCartUsedCups(open && !isGroupOrderMode && usedCupsProp === undefined, editItem?.id);
   const usedCups = usedCupsProp ?? cartUsed;
-  
+
   const { data: oosNameKeys = [] } = useOutOfStockToppingNames();
   const oosSet = useMemo(() => new Set(oosNameKeys), [oosNameKeys]);
   const toppings = (resolvedProduct?.toppings ?? [])
@@ -284,6 +284,7 @@ export function ProductQuickAddModal({
     if (isGroupOrderMode && onGroupConfirm) {
       onGroupConfirm({
         quantity,
+        freePick: owner ?? undefined,
         selectedOptions,
         toppings: toppings
           .filter((top) => selectedToppings.has(top.id))
@@ -490,7 +491,7 @@ export function ProductQuickAddModal({
                   )}
 
                   <div className="my-4 h-px bg-black/[0.06]" />
-                  {activePromos.map((p) => {
+                  {activePromos.map((p, pi) => {
                     const overPrice = p.maxDrinkPrice > 0 && cupBase > p.maxDrinkPrice;
                     const blocked = !overPrice && owner === "upsize" && toppings.length > 0;
                     const rules = [
@@ -522,7 +523,19 @@ export function ProductQuickAddModal({
                                   ? t("quickadd_promo_status_applied_partial", { count: remainingOf(p), total: quantity, amount: formatVnd(lineSaved) })
                                   : t("quickadd_promo_status_applied", { amount: formatVnd(lineSaved) }),
                             }
-                            : { tone: "idle", Icon: Info, text: t("quickadd_promo_status_idle") },
+                            : {
+                              tone: "idle",
+                              Icon: Info,
+                              text:
+                                p.freeUpsize && hasSizeCharge && selSizeDelta === 0
+                                  ? t("quickadd_promo_hint_upsize")
+                                  : p.freeTopping && toppings.length > 0 && selectedToppings.size === 0
+                                    ? t("quickadd_promo_hint_topping")
+                                    : t("quickadd_promo_status_idle"),
+                            },
+                          ...(remainingOf(p) < p.maxCupsPerOrder
+                            ? [{ tone: "idle" as const, Icon: Info, text: t("quickadd_promo_cups_left", { left: remainingOf(p), max: p.maxCupsPerOrder }) }]
+                            : []),
                           ...(blocked ? [{ tone: "idle" as const, Icon: Info, text: t("quickadd_promo_status_one_used") }] : []),
                         ];
                     const toneCls = { ok: "text-emerald-700", warn: "text-amber-700", idle: "text-foreground/50" };
@@ -566,6 +579,28 @@ export function ProductQuickAddModal({
                             </Fragment>
                           ))}
                         </div>
+                        {pi === 0 && exclusive && freeTopId && sizeCand && !overPrice && !limitReached && (
+                          <div className="mt-2.5 px-3.5">
+                            <p className="mb-1.5 text-[11px] font-medium text-foreground/55">{t("quickadd_promo_pick_one")}</p>
+                            <div className="grid grid-cols-2 gap-1.5">
+                              {(["upsize", "topping"] as const).map((k) => (
+                                <button
+                                  key={k}
+                                  type="button"
+                                  aria-pressed={owner === k}
+                                  onClick={() => setFreePick(k)}
+                                  className={`inline-flex h-9 items-center justify-center gap-1.5 rounded-xl text-[12px] font-semibold ring-1 transition-colors ${owner === k
+                                    ? "bg-[#1a3c34] text-white ring-[#1a3c34]"
+                                    : "bg-white text-[#1a3c34] ring-[#1a3c34]/15 hover:ring-[#1a3c34]/40"
+                                    }`}
+                                >
+                                  {k === "upsize" ? <ChevronsUp className="size-3.5" /> : <Plus className="size-3.5" />}
+                                  {t(k === "upsize" ? "home_upgrade_benefit_upsize" : "home_upgrade_benefit_topping")}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                        )}
 
                         <div className="mt-2.5 space-y-1 border-t border-black/[0.05] bg-white/60 px-3.5 py-2">
                           {lines.map((l, i) => (

@@ -3,13 +3,36 @@ import { getTranslations } from "next-intl/server";
 import { Suspense } from "react";
 import { Loader2 } from "lucide-react";
 import { CollectRoomShell } from "./components/CollectRoomShell";
+import type { GroupOrderState } from "@/services/group-order/api";
+import { env } from "@/config/env";
+import { buildMetadata } from "@/lib/seo";
 
-export async function generateMetadata(): Promise<Metadata> {
+async function fetchGroupOrderSSR(token: string): Promise<GroupOrderState | null> {
+  try {
+    const res = await fetch(`${env.API_URL}/group-orders/${token}`, { cache: "no-store" });
+    if (!res.ok) return null;
+    return res.json() as Promise<GroupOrderState>;
+  } catch {
+    return null;
+  }
+}
+
+export async function generateMetadata({
+  params,
+}: {
+  params: Promise<{ token: string }>;
+}): Promise<Metadata> {
+  const { token } = await params;
   const t = await getTranslations();
-  return {
+  const go = await fetchGroupOrderSSR(token);
+  const host = go?.participants.find((p) => p.isHost)?.name?.trim();
+  return buildMetadata({
     title: t("collect_page_title"),
-    robots: { index: false, follow: false },
-  };
+    socialTitle: host ? t("collect_share_title", { name: host }) : t("collect_page_title"),
+    description: host ? t("collect_share_text") : t("collect_share_text_generic"),
+    path: `/group-order/${token}/collect`,
+    noIndex: true,
+  });
 }
 
 function PageFallback() {

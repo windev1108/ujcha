@@ -150,6 +150,7 @@ export interface UserOrder {
   earnedPoints: number
   isGroupOrder: boolean
   groupOrderToken: string | null
+  collection?: { collectedAmount: number; totalAmount: number; paidCount: number; total: number } | null;
 }
 
 export interface MyOrdersResponse {

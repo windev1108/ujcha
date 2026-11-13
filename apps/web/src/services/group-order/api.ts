@@ -452,6 +452,13 @@ export async function fetchMyPayoutProfile(): Promise<PayoutProfile | null> {
   return data || null
 }
 
+export async function fetchHostSession(token: string): Promise<{ sessionToken: string; participantId: string }> {
+  const { data } = await api.get<{ sessionToken: string; participantId: string }>(
+    `/group-orders/${token}/host-session`,
+  )
+  return data
+}
+
 /** Tạo URL webhook + API key để dán vào SePay. Gọi lại = API key mới (key cũ hết hiệu lực). */
 export async function enableAutoConfirm(): Promise<PayoutProfile | null> {
   const { data } = await api.post<PayoutProfile | null>('/group-orders/me/payout-profile/sepay')

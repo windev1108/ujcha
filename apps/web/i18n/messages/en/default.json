@@ -1696,5 +1696,14 @@
   "quickadd_promo_status_applied_partial": "Offer applied to {count}/{total} drinks: -{amount}",
   "quickadd_promo_status_one_used": "Each drink can only receive one offer. Currently using the upsize offer. Select a smaller size to receive a free topping.",
   "home_upgrade_desc_either": "Choose either a free size upgrade or a free topping for eligible drinks.",
-  "quickadd_promo_limit_reached": "This order has used up the {count} discounted drinks; this item will be charged at the regular price."
+  "quickadd_promo_limit_reached": "This order has used up the {count} discounted drinks; this item will be charged at the regular price.",
+  "home_upgrade_free": "Free",
+  "home_upgrade_days_left": "{count, plural, one {# day left} other {# days left}}",
+  "quickadd_promo_pick_one": "Pick one free perk for this cup",
+  "quickadd_promo_hint_upsize": "Choose a bigger size to get a free upsize",
+  "quickadd_promo_hint_topping": "Add a topping to get it free",
+  "quickadd_promo_cups_left": "{left}/{max} promo cups left in this order",
+  "orders_collect_badge": "Collection",
+  "collect_share_title": "{name} invites you to pay your share",
+  "collect_share_text_generic": "Open the link, pick your name and scan the QR to pay back your share."
 }
