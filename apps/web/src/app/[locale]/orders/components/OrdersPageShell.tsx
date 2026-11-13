@@ -7,7 +7,7 @@ import { useRouter } from "@/i18n/navigation";
 import { useTranslations, useLocale } from "next-intl";
 import { getDisplayName } from "@/lib/product-name";
 import { ArrowLeft, ChevronLeft, ChevronRight, MapPin, Package, ShoppingBag, Star, Truck, Utensils, Users, Loader2, RotateCcw, CheckCircle2, Wallet } from "lucide-react";
-import { Button } from "@heroui/react";
+import { Button, Pagination } from "@heroui/react";
 import { useMyOrdersQuery, orderKeys } from "@/services/order/hooks";
 import { useOrderStatusSocket } from "@/hooks/useOrderStatusSocket";
 import { useProfileQuery } from "@/services/profile/hooks";
@@ -97,12 +97,24 @@ const STATUS_STRIP: Record<OrderStatus, string> = {
 
 const STATUS_ACTIVE: OrderStatus[] = ["pending", "confirmed", "preparing", "ready", "delivering"];
 
+function pageRange(page: number, total: number): Array<number | "ellipsis-l" | "ellipsis-r"> {
+  if (total <= 7) return Array.from({ length: total }, (_, i) => i + 1);
+  const start = Math.max(2, page - 1);
+  const end = Math.min(total - 1, page + 1);
+  const out: Array<number | "ellipsis-l" | "ellipsis-r"> = [1];
+  if (start > 2) out.push("ellipsis-l");
+  for (let i = start; i <= end; i++) out.push(i);
+  if (end < total - 1) out.push("ellipsis-r");
+  out.push(total);
+  return out;
+}
+
 function CollectionBadge({ c }: { c: NonNullable<UserOrder["collection"]> }) {
   const t = useTranslations();
   const done = c.paidCount === c.total;
   const pct = c.totalAmount > 0 ? Math.min(100, Math.round((c.collectedAmount / c.totalAmount) * 100)) : 0;
   return (
-    <div className={`mt-2.5 rounded-xl px-2.5 py-2 ring-1 ${done ? "bg-green-50 ring-green-200" : "bg-amber-50 ring-amber-200"}`}>
+    <div className={`min-w-0 xl:w-1/3 md:w-1/2 w-full rounded-xl px-2.5 py-2 ring-1 ${done ? "bg-green-50 ring-green-200" : "bg-amber-50 ring-amber-200"}`}>
       <div className="flex items-center justify-between gap-2 text-[11px] font-semibold">
         <span className={`inline-flex items-center gap-1 ${done ? "text-green-700" : "text-amber-700"}`}>
           {done ? <CheckCircle2 className="size-3.5" /> : <Wallet className="size-3.5" />}
@@ -160,7 +172,7 @@ function OrderCard({ order, index = 0 }: { order: UserOrder; index?: number }) {
     : (order.earnedPoints as number).toFixed(1);
 
   const canReorder = order.status === "completed" || order.status === "cancelled" && !order.isGroupOrder;
-
+  const showCollection = !!order.collection && order.collection.total > 0;
   async function handleReorder(e: React.MouseEvent) {
     e.stopPropagation();
     if (reordering) return;
@@ -254,7 +266,6 @@ function OrderCard({ order, index = 0 }: { order: UserOrder; index?: number }) {
             </p>
           </div>
         )}
-        {order.collection && order.collection.total > 0 && <CollectionBadge c={order.collection} />}
         {/* Row 4: Footer */}
         <div className="mt-3.5 flex items-center justify-between gap-3 border-t border-black/5 pt-3">
           {/* Type + date */}
@@ -288,29 +299,27 @@ function OrderCard({ order, index = 0 }: { order: UserOrder; index?: number }) {
           </div>
         </div>
 
-        {/* Row 5: Reorder — chỉ hiện với đơn đã hoàn thành/đã huỷ */}
-        {canReorder && (
-          <div className="flex mt-3 border-t border-black/5 pt-3 md:justify-end justify-center">
-            <div className="md:w-auto w-full flex flex-col items-end">
-              <button
-                type="button"
-                onClick={handleReorder}
-                disabled={reordering}
-                className="cursor-pointer flex md:w-40 w-full items-center justify-center gap-1.5 rounded-full bg-[#1a3c34]/8 px-4 py-2 text-xs font-semibold text-[#1a3c34] transition hover:bg-[#1a3c34]/12 disabled:opacity-60"
-              >
-                {reordering ? (
-                  <Loader2 className="size-3.5 animate-spin" />
-                ) : (
-                  <RotateCcw className="size-3.5" />
+        {/* Row 5: Thu tiền (trái) + Đặt lại (phải) */}
+        {(canReorder || showCollection) && (
+          <div className="mt-3 flex flex-col gap-2.5 border-t border-black/5 pt-3 sm:flex-row sm:items-center">
+            {showCollection && <CollectionBadge c={order.collection!} />}
+
+            {canReorder && (
+              <div className="flex w-full flex-col items-end sm:ml-auto sm:w-auto sm:shrink-0">
+                <button
+                  type="button"
+                  onClick={handleReorder}
+                  disabled={reordering}
+                  className="flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-full bg-[#1a3c34]/8 px-4 py-2 text-xs font-semibold text-[#1a3c34] transition hover:bg-[#1a3c34]/12 disabled:opacity-60 sm:w-40"
+                >
+                  {reordering ? <Loader2 className="size-3.5 animate-spin" /> : <RotateCcw className="size-3.5" />}
+                  {t("reorder_cta")}
+                </button>
+                {reorderError && (
+                  <p className="mt-1.5 text-center text-[11px] font-medium text-red-500">{t("reorder_failed")}</p>
                 )}
-                {t("reorder_cta")}
-              </button>
-              {reorderError && (
-                <p className="mt-1.5 text-center text-[11px] font-medium text-red-500">
-                  {t("reorder_failed")}
-                </p>
-              )}
-            </div>
+              </div>
+            )}
           </div>
         )}
 
@@ -323,12 +332,12 @@ function EmptyOrders() {
   const t = useTranslations();
   const router = useRouter();
   return (
-    <div className="flex flex-col items-center justify-center py-24 text-center">
+    <div className="space-y-4">
       <motion.div
         initial={{ scale: 0.85, opacity: 0 }}
         animate={{ scale: 1, opacity: 1 }}
         transition={{ duration: 0.4, ease: easeOutSmooth }}
-        className="mb-6 flex size-20 items-center justify-center rounded-full bg-surface-card"
+        className="rounded-3xl border border-black/5 bg-white p-5"
       >
         <Package className="size-9 text-foreground/25" />
       </motion.div>
@@ -397,7 +406,10 @@ export function OrdersPageShell() {
       }
     },
   });
-
+  const goToPage = (p: number) => {
+    setPage(p);
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  };
   const fmtBalance = profile
     ? Number.isInteger(profile.availablePoints)
       ? profile.availablePoints.toLocaleString("vi-VN")
@@ -461,31 +473,47 @@ export function OrdersPageShell() {
 
         {/* Pagination */}
         {data && data.totalPages > 1 && (
-          <div className="mt-8 flex items-center justify-center gap-3">
-            <Button
-              isIconOnly
-              variant="outline"
-              isDisabled={page <= 1}
-              onPress={() => setPage((p) => Math.max(1, p - 1))}
-              className="size-9 rounded-full"
-              aria-label={t("previous_page")}
-            >
-              <ChevronLeft className="size-4" />
-            </Button>
-            <span className="text-sm text-foreground/70">
-              {t("page_simple_indicator", { page: data.page, total: data.totalPages })}
-            </span>
-            <Button
-              isIconOnly
-              variant="outline"
-              isDisabled={page >= data.totalPages}
-              onPress={() => setPage((p) => p + 1)}
-              className="size-9 rounded-full"
-              aria-label={t("next_page")}
-            >
-              <ChevronRight className="size-4" />
-            </Button>
-          </div>
+          <Pagination className="mt-8 justify-center">
+            <Pagination.Content className="flex-wrap justify-center">
+              <Pagination.Item>
+                <Pagination.Previous
+                  isDisabled={page <= 1}
+                  onPress={() => goToPage(page - 1)}
+                  aria-label={t("previous_page")}
+                >
+                  <Pagination.PreviousIcon />
+                </Pagination.Previous>
+              </Pagination.Item>
+
+              {pageRange(page, data.totalPages).map((p) =>
+                typeof p === "number" ? (
+                  <Pagination.Item key={p}>
+                    <Pagination.Link
+                      isActive={p === page}
+                      onPress={() => goToPage(p)}
+                      aria-label={t("page_simple_indicator", { page: p, total: data.totalPages })}
+                    >
+                      {p}
+                    </Pagination.Link>
+                  </Pagination.Item>
+                ) : (
+                  <Pagination.Item key={p}>
+                    <Pagination.Ellipsis />
+                  </Pagination.Item>
+                ),
+              )}
+
+              <Pagination.Item>
+                <Pagination.Next
+                  isDisabled={page >= data.totalPages}
+                  onPress={() => goToPage(page + 1)}
+                  aria-label={t("next_page")}
+                >
+                  <Pagination.NextIcon />
+                </Pagination.Next>
+              </Pagination.Item>
+            </Pagination.Content>
+          </Pagination>
         )}
       </div>
     </div>
