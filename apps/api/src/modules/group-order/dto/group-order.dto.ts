@@ -276,6 +276,11 @@ export class OpenCollectionDto extends SessionActionDto {
   @IsString()
   @MaxLength(60)
   accountName: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(1000)
+  walletQr?: string;
 }
 
 export class ConfirmCollectionEntryDto extends SessionActionDto {

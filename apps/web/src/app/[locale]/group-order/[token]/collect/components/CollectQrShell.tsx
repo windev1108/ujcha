@@ -21,6 +21,8 @@ import {
 import { BankQr } from "./BankQr";
 import { PayCard } from "./CollectRoomShell";
 import { useCopy } from "./useCopy";
+import { isWalletCode, payoutLabel } from "@/lib/wallets";
+import { WalletQr } from "./WalletQr";
 
 /**
  * Trang QR mở từ link trong Google Sheet: điện thoại lưu ảnh về rồi quét bằng app ngân hàng.
@@ -125,9 +127,11 @@ export function CollectQrShell({ token, code }: { token: string; code: string | 
 function SharedQrCard({ token, collection }: { token: string; collection: GroupCollection }) {
   const t = useTranslations();
   const { copied, copy } = useCopy();
+  const wallet = isWalletCode(collection.bankCode);
+
   const rows = [
-    { key: "bank", label: t("collect_pay_bank"), value: bankLabel(collection.bankCode), copyValue: null },
-    { key: "acc", label: t("collect_pay_account"), value: collection.accountNumber, copyValue: collection.accountNumber },
+    { key: "bank", label: wallet ? t("collect_pay_wallet") : t("collect_pay_bank"), value: payoutLabel(collection.bankCode), copyValue: null },
+    { key: "acc", label: wallet ? t("collect_pay_phone") : t("collect_pay_account"), value: collection.accountNumber, copyValue: collection.accountNumber },
     { key: "holder", label: t("collect_pay_holder"), value: collection.accountName, copyValue: null },
   ];
 
@@ -138,11 +142,11 @@ function SharedQrCard({ token, collection }: { token: string; collection: GroupC
       className="space-y-4 rounded-3xl border border-black/6 bg-white p-5 shadow-[0_4px_20px_-8px_rgba(0,0,0,0.1)] sm:p-6"
     >
       <p className="text-sm text-foreground/65">{t("collect_qr_shared_step")}</p>
-      <BankQr
-        bankCode={collection.bankCode}
-        accountNumber={collection.accountNumber}
-        fileName={`qr-thu-tien-${token}.png`}
-      />
+      {isWalletCode(collection.bankCode) ? (
+        <WalletQr wallet={collection.bankCode} payload={collection.qrPayload} fileName={`qr-thu-tien-${token}.png`} />
+      ) : (
+        <BankQr bankCode={collection.bankCode} accountNumber={collection.accountNumber} fileName={`qr-thu-tien-${token}.png`} />
+      )}
       <div className="divide-y divide-black/6 rounded-2xl border border-black/6">
         {rows.map((row) => (
           <div key={row.key} className="flex items-center gap-3 px-4 py-2.5 text-sm">

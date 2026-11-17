@@ -1336,6 +1336,8 @@ model HostPayoutProfile {
   userId        String    @unique @db.Uuid
   user          User      @relation(fields: [userId], references: [id], onDelete: Cascade)
   bankCode      String
+  /// Ví điện tử (bankCode = MOMO | ZALOPAY): QR "Nhận tiền" tĩnh chủ nhóm đã tải lên
+  walletQr      String?   @db.Text
   accountNumber String
   /// Tên chủ tài khoản (in hoa, không dấu) — điền sẵn lần mở phòng sau
   accountName   String?
@@ -1360,13 +1362,9 @@ model GroupCollection {
   /// Tên chủ tài khoản chủ nhóm nhập (in hoa, không dấu) — hiện cạnh QR để thành viên đối chiếu
   accountName    String
   /// Google Sheet công khai (chỉ xem) để cả nhóm theo dõi — đồng bộ mỗi khi trạng thái đổi
-  sheetId        String?
-  sheetUrl       String?
-  sheetWithQr    Boolean                      @default(false)
-  /// Kiểu QR trên bảng: per_member (QR riêng điền sẵn số tiền) | single (1 QR chung, tự nhập số tiền)
-  sheetQrMode    String                       @default("per_member")
-  /// Bảng đã được chuyển vào thùng rác Drive (thu xong / quá hạn / đơn huỷ) — dữ liệu vẫn ở DB
-  sheetDeletedAt DateTime?
+  /// Như HostPayoutProfile.walletQr — snapshot lúc mở phòng
+  walletQr       String?                      @db.Text
+  
   entries        GroupCollectionEntry[]
   transactions   GroupCollectionTransaction[]
   createdAt      DateTime                     @default(now())

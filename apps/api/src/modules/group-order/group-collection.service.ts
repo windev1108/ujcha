@@ -17,6 +17,7 @@ import { buildXlsx } from '../../helper/xlsx';
 import { PrismaService } from '../prisma/prisma.service';
 import { GroupOrderGateway } from './group-order.gateway';
 import { GroupOrderService } from './group-order.service';
+import { buildWalletQr, isWalletCode, normalizeVnPhone, normalizeWalletQr } from '../../helper/wallet';
 
 function generateEntryCode(): string {
   return `UJCHA-${randomBytes(4).toString('hex').toUpperCase()}`;
@@ -106,7 +107,7 @@ export class GroupCollectionService {
     private readonly prisma: PrismaService,
     private readonly groupOrders: GroupOrderService,
     private readonly gateway: GroupOrderGateway,
-  ) {}
+  ) { }
 
   async getPayoutProfile(userId: string) {
     const p = await this.prisma.hostPayoutProfile.findUnique({
@@ -118,6 +119,7 @@ export class GroupCollectionService {
       bankCode: p.bankCode,
       accountNumber: p.accountNumber,
       accountName: p.accountName ?? '',
+      hasWalletQr: !!p.walletQr,
       autoConfirm: {
         enabled: on,
         webhookUrl: on ? hostWebhookUrl(p.webhookToken!) : null,
@@ -139,6 +141,12 @@ export class GroupCollectionService {
       fail(
         'GROUP_COLLECTION_PROFILE_REQUIRED',
         'Mở phòng thu tiền với tài khoản nhận tiền trước khi bật tự xác nhận.',
+      );
+    }
+    if (isWalletCode(p.bankCode)) {
+      fail(
+        'GROUP_COLLECTION_WALLET_NO_WEBHOOK',
+        'Ví điện tử chưa hỗ trợ tự xác nhận — chủ nhóm xác nhận tay.',
       );
     }
     if (!supportsSepayWebhook(p.bankCode)) {
@@ -222,6 +230,8 @@ export class GroupCollectionService {
     });
     for (const c of collections) {
       if (!supportsSepayWebhook(c.bankCode)) continue;
+      if (isWalletCode(c.bankCode) || !supportsSepayWebhook(c.bankCode))
+        continue;
       // SePay gửi giao dịch của mọi tài khoản đã liên kết — chỉ nhận đúng tài khoản của phòng.
       if (accountNumber && normalizeForMatch(c.accountNumber) !== accountNumber)
         continue;
@@ -258,11 +268,11 @@ export class GroupCollectionService {
               paidAmount: new Prisma.Decimal(paidAmount),
               ...(enough
                 ? {
-                    status: GroupCollectionEntryStatus.paid,
-                    paidAt: new Date(),
-                    claimedAt: fresh.claimedAt ?? new Date(),
-                    confirmedBy: 'auto',
-                  }
+                  status: GroupCollectionEntryStatus.paid,
+                  paidAt: new Date(),
+                  claimedAt: fresh.claimedAt ?? new Date(),
+                  confirmedBy: 'auto',
+                }
                 : {}),
             },
           });
@@ -289,6 +299,8 @@ export class GroupCollectionService {
     bankCode: string;
   }): Promise<boolean> {
     if (!supportsSepayWebhook(c.bankCode)) return false;
+    if (isWalletCode(c.bankCode) || !supportsSepayWebhook(c.bankCode))
+      return false;
     const p = await this.prisma.hostPayoutProfile.findUnique({
       where: { userId: c.hostUserId },
       select: { webhookToken: true, webhookSecret: true },
@@ -327,7 +339,12 @@ export class GroupCollectionService {
   async open(
     token: string,
     sessionToken: string,
-    input: { bankCode: string; accountNumber: string; accountName: string },
+    input: {
+      bankCode: string;
+      accountNumber: string;
+      accountName: string;
+      walletQr?: string;
+    },
   ) {
     const { go, participant } = await this.groupOrders.resolveParticipant(
       token,
@@ -347,9 +364,9 @@ export class GroupCollectionService {
     }
     const order = go.orderId
       ? await this.prisma.order.findUnique({
-          where: { id: go.orderId },
-          select: { status: true },
-        })
+        where: { id: go.orderId },
+        select: { status: true },
+      })
       : null;
     if (
       !order ||
@@ -362,16 +379,29 @@ export class GroupCollectionService {
       );
     }
     const bankCode = input.bankCode.trim();
-    const accountNumber = input.accountNumber.replace(/\s+/g, '');
+    const wallet = isWalletCode(bankCode);
+    let accountNumber = input.accountNumber.replace(/\s+/g, '');
+    let walletQr: string | null = null;
     if (!bankCode)
-      fail('GROUP_COLLECTION_BANK_REQUIRED', 'Vui lòng chọn ngân hàng.');
-    if (!isSepayBankCode(bankCode))
       fail(
-        'GROUP_COLLECTION_BANK_UNSUPPORTED',
-        'Ngân hàng này chưa được hỗ trợ.',
+        'GROUP_COLLECTION_BANK_REQUIRED',
+        'Vui lòng chọn ngân hàng hoặc ví.',
       );
-    if (!/^[0-9A-Za-z]{4,30}$/.test(accountNumber)) {
-      fail('GROUP_COLLECTION_ACCOUNT_INVALID', 'Số tài khoản không hợp lệ.');
+    if (wallet) {
+      const phone = normalizeVnPhone(accountNumber);
+      if (!phone)
+        fail('GROUP_COLLECTION_PHONE_INVALID', 'Số điện thoại không hợp lệ.');
+      accountNumber = phone;
+      walletQr = await this.resolveWalletQr(go, bankCode, input.walletQr);
+    } else {
+      if (!isSepayBankCode(bankCode))
+        fail(
+          'GROUP_COLLECTION_BANK_UNSUPPORTED',
+          'Ngân hàng này chưa được hỗ trợ.',
+        );
+      if (!/^[0-9A-Za-z]{4,30}$/.test(accountNumber)) {
+        fail('GROUP_COLLECTION_ACCOUNT_INVALID', 'Số tài khoản không hợp lệ.');
+      }
     }
 
     const accountName = normalizeAccountName(input.accountName ?? '');
@@ -384,8 +414,14 @@ export class GroupCollectionService {
     await this.prisma.$transaction([
       this.prisma.hostPayoutProfile.upsert({
         where: { userId: go.hostUserId },
-        create: { userId: go.hostUserId, bankCode, accountNumber, accountName },
-        update: { bankCode, accountNumber, accountName },
+        create: {
+          userId: go.hostUserId,
+          bankCode,
+          accountNumber,
+          accountName,
+          walletQr,
+        },
+        update: { bankCode, accountNumber, accountName, walletQr },
       }),
       this.prisma.groupCollection.upsert({
         where: { groupOrderId: go.id },
@@ -395,8 +431,9 @@ export class GroupCollectionService {
           bankCode,
           accountNumber,
           accountName,
+          walletQr,
         },
-        update: { bankCode, accountNumber, accountName },
+        update: { bankCode, accountNumber, accountName, walletQr },
       }),
     ]);
     await this.syncEntries(token);
@@ -482,18 +519,18 @@ export class GroupCollectionService {
       where: { id: entry.id },
       data: paid
         ? {
-            status: GroupCollectionEntryStatus.paid,
-            paidAt: new Date(),
-            paidAmount: entry.amount,
-            confirmedBy: 'host',
-          }
+          status: GroupCollectionEntryStatus.paid,
+          paidAt: new Date(),
+          paidAmount: entry.amount,
+          confirmedBy: 'host',
+        }
         : {
-            status: GroupCollectionEntryStatus.pending,
-            paidAt: null,
-            claimedAt: null,
-            paidAmount: new Prisma.Decimal(0),
-            confirmedBy: null,
-          },
+          status: GroupCollectionEntryStatus.pending,
+          paidAt: null,
+          claimedAt: null,
+          paidAmount: new Prisma.Decimal(0),
+          confirmedBy: null,
+        },
     });
     return this.broadcast(token);
   }
@@ -636,6 +673,42 @@ export class GroupCollectionService {
     return go;
   }
 
+  private async resolveWalletQr(
+    go: { id: string; hostUserId: string },
+    bankCode: string,
+    uploaded?: string,
+  ): Promise<string> {
+    if (uploaded?.trim()) {
+      const qr = normalizeWalletQr(uploaded.trim(), bankCode);
+      if (!qr)
+        fail(
+          'GROUP_COLLECTION_WALLET_QR_INVALID',
+          'Không đọc được QR hoặc QR này không phải của ví đã chọn. Hãy tải đúng ảnh QR "Nhận tiền" của ví đó.',
+        );
+      return qr;
+    }
+    const [room, profile] = await Promise.all([
+      this.prisma.groupCollection.findUnique({
+        where: { groupOrderId: go.id },
+        select: { bankCode: true, walletQr: true },
+      }),
+      this.prisma.hostPayoutProfile.findUnique({
+        where: { userId: go.hostUserId },
+        select: { bankCode: true, walletQr: true },
+      }),
+    ]);
+    const saved = [room, profile].find(
+      (s) => s?.bankCode === bankCode && s.walletQr,
+    )?.walletQr;
+    const checked = saved ? normalizeWalletQr(saved, bankCode) : null;
+    if (!checked)
+      fail(
+        'GROUP_COLLECTION_WALLET_QR_REQUIRED',
+        'Vui lòng tải ảnh QR nhận tiền của ví.',
+      );
+    return checked;
+  }
+
   private loadCollection(
     groupOrderId: string,
   ): Promise<CollectionWithEntries | null> {
@@ -669,18 +742,25 @@ export class GroupCollectionService {
       go.order.status !== OrderStatus.cancelled &&
       go.status !== GroupOrderStatus.cancelled;
     if (!c) return { canOpen, collection: null };
-    const entries = c.entries.map((e) => ({
-      id: e.id,
-      participantId: e.participantId,
-      name: e.name,
-      amount: Number(e.amount),
-      code: e.code,
-      transferContent: transferContent(e.code, e.name),
-      status: e.status,
-      claimedAt: e.claimedAt?.toISOString() ?? null,
-      paidAt: e.paidAt?.toISOString() ?? null,
-      confirmedBy: e.confirmedBy as 'host' | 'auto' | null,
-    }));
+    const wallet = isWalletCode(c.bankCode) && !!c.walletQr;
+    const entries = c.entries.map((e) => {
+      const content = transferContent(e.code, e.name);
+      return {
+        id: e.id,
+        participantId: e.participantId,
+        name: e.name,
+        amount: Number(e.amount),
+        code: e.code,
+        transferContent: content,
+        qrPayload: wallet
+          ? buildWalletQr(c.walletQr!, Number(e.amount), content)
+          : null,
+        status: e.status,
+        claimedAt: e.claimedAt?.toISOString() ?? null,
+        paidAt: e.paidAt?.toISOString() ?? null,
+        confirmedBy: e.confirmedBy as 'host' | 'auto' | null,
+      };
+    });
     const paid = entries.filter((e) => e.status === 'paid');
     return {
       canOpen,
@@ -689,6 +769,8 @@ export class GroupCollectionService {
         bankCode: c.bankCode,
         accountNumber: c.accountNumber,
         accountName: c.accountName,
+        /** QR tĩnh dùng khi vào link chung (không có mã thành viên). */
+        qrPayload: wallet ? buildWalletQr(c.walletQr!) : null,
         /** Chủ nhóm đã nối webhook SePay — tiền vào tự chuyển "Đã nhận". */
         autoConfirm,
         orderPaymentCode: go.order?.paymentCode ?? null,

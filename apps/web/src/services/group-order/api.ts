@@ -329,6 +329,8 @@ export interface GroupCollectionEntry {
   code: string
   /** Nội dung chuyển khoản không dấu — đã gắn sẵn vào QR. */
   transferContent: string
+  /** Ví điện tử: payload VietQR đã gắn số tiền + nội dung; ngân hàng: null. */
+  qrPayload: string | null
   status: GroupCollectionEntryStatus
   claimedAt: string | null
   paidAt: string | null
@@ -343,6 +345,8 @@ export interface GroupCollection {
   bankCode: string
   accountNumber: string
   accountName: string
+  /** Ví điện tử: payload QR tĩnh dùng cho link chung; ngân hàng: null. */
+  qrPayload: string | null
   /** Chủ nhóm đã nối webhook SePay — tiền vào tự chuyển "Đã nhận". */
   autoConfirm: boolean
   orderPaymentCode: string | null
@@ -375,7 +379,7 @@ export async function fetchGroupCollection(token: string): Promise<GroupCollecti
 export async function openGroupCollection(
   token: string,
   sessionToken: string,
-  payload: { bankCode: string; accountNumber: string; accountName: string },
+  payload: { bankCode: string; accountNumber: string; accountName: string; walletQr?: string },
 ): Promise<GroupCollectionView> {
   const { data } = await api.post<GroupCollectionView>(`/group-orders/${token}/collection`, {
     sessionToken,
@@ -436,6 +440,7 @@ export interface PayoutProfile {
   bankCode: string
   accountNumber: string
   accountName: string
+  hasWalletQr: boolean
   /** Tự xác nhận bằng webhook SePay — cấu hình 1 lần, áp dụng cho mọi đơn nhóm của chủ nhóm. */
   autoConfirm: {
     enabled: boolean

@@ -587,7 +587,7 @@ export function GroupOrderLandingShell() {
                 badge: "bg-amber-50 text-amber-700 ring-amber-200",
                 title: t("group_host_pays"),
                 desc: t("gl_pay_host_desc"),
-                bullets: [t("gl_pay_host_b1"), t("gl_pay_host_b2"), t("gl_pay_host_b3")],
+                bullets: [t("gl_pay_host_b1"), t("gl_pay_host_b2")],
               },
               {
                 Icon: Users,
