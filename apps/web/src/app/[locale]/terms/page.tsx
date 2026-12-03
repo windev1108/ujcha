@@ -1,7 +1,8 @@
 import type { Metadata } from "next";
-import { ScrollText } from "lucide-react";
+import { Link, ScrollText } from "lucide-react";
 import { getTranslations } from "next-intl/server";
 import { buildMetadata } from "@/lib/seo";
+import { LEGAL_INFO } from "@/lib/legal-info";
 
 export async function generateMetadata(): Promise<Metadata> {
   const t = await getTranslations();
@@ -36,16 +37,17 @@ export default async function TermsPage() {
       content: [
         { subtitle: t("ts3_p1_sub"), body: t("ts3_p1_body") },
         { subtitle: t("ts3_p2_sub"), body: t("ts3_p2_body") },
-        { subtitle: t("ts3_p3_sub"), body: t("ts3_p3_body") },
       ],
     },
     {
-      id: "huy-hoan",
+      id: "giao-hang-doi-tra",
       title: t("ts4_title"),
       content: [
+        { subtitle: t("ts4_p5_sub"), body: t("ts4_p5_body") },
         { subtitle: t("ts4_p1_sub"), body: t("ts4_p1_body") },
         { subtitle: t("ts4_p2_sub"), body: t("ts4_p2_body") },
         { subtitle: t("ts4_p3_sub"), body: t("ts4_p3_body") },
+        { subtitle: t("ts4_p4_sub"), body: t("ts4_p4_body") },
       ],
     },
     {
@@ -80,7 +82,7 @@ export default async function TermsPage() {
     {
       id: "lien-he-dk",
       title: t("ts10_title"),
-      content: [{ subtitle: "", body: t("ts10_body") }],
+      content: [{ subtitle: "", body: t("ts10_body", LEGAL_INFO) }],
     },
   ];
 

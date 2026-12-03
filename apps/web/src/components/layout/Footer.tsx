@@ -174,6 +174,9 @@ export default function Footer() {
             <Link href={ROUTES.PRIVACY} className="text-xs text-muted/80 hover:text-foreground transition-colors">
               {t('privacy')}
             </Link>
+            <Link href={ROUTES.PRICING_POLICY} className="text-xs text-muted/80 hover:text-foreground transition-colors">
+              {t('pricing_policy')}
+            </Link>
           </div>
         </div>
       </div>

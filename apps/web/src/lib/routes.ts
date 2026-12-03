@@ -19,6 +19,7 @@ export const ROUTES = {
   VERIFY_OTP: "/verify-otp",
   TERMS: "/terms",
   PRIVACY: "/privacy",
+  PRICING_POLICY: "/pricing-policy",
   FEEDBACK: "/feedback",
   PROMOTIONS: "/promotions",
   REFERRAL: "/referral",

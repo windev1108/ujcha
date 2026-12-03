@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { Shield } from "lucide-react";
 import { getTranslations } from "next-intl/server";
 import { buildMetadata } from "@/lib/seo";
+import { LEGAL_INFO } from "@/lib/legal-info";
 
 export async function generateMetadata(): Promise<Metadata> {
   const t = await getTranslations();
@@ -59,7 +60,7 @@ export default async function PrivacyPage() {
       title: t("ps5_title"),
       content: [
         { subtitle: t("ps5_b1_sub"), body: t("ps5_b1_body") },
-        { subtitle: t("ps5_b2_sub"), body: t("ps5_b2_body") },
+        { subtitle: t("ps5_b2_sub"), body: t("ps5_b2_body", LEGAL_INFO) },
         { subtitle: t("ps5_b3_sub"), body: t("ps5_b3_body") },
       ],
     },
@@ -75,7 +76,7 @@ export default async function PrivacyPage() {
       id: "lien-he",
       title: t("ps7_title"),
       content: [
-        { subtitle: t("ps7_b1_sub"), body: t("ps7_b1_body") },
+        { subtitle: t("ps7_b1_sub"), body: t("ps7_b1_body", LEGAL_INFO) },
       ],
     },
   ];
