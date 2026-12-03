@@ -425,7 +425,7 @@ function ProductPickerDrawer({
                               />
                               <FlameIcon className="size-3 fill-current text-amber-900" />
                               <span className="relative">
-                                {t("sold_count", { count: Number(product.soldCount) })}
+                                {t("sold_count")}
                               </span>
                             </motion.span>
                           )}

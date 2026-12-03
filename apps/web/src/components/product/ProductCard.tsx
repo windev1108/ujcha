@@ -196,7 +196,7 @@ function ProductCardBadges({
             transition={{ repeat: Infinity, duration: 2.2, ease: "easeInOut", repeatDelay: 2 }}
           />
           <FlameIcon className="size-3 fill-current text-amber-900" />
-          <span className="relative">{t("sold_count", { count: displaySoldCount })}</span>
+          <span className="relative">{t("sold_count")}</span>
         </motion.span>
       )}
 
