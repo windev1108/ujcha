@@ -119,7 +119,7 @@ export default async function PricingPolicyPage() {
             </p>
 
             {/* Legal entity */}
-            <div className="mb-10 rounded-2xl bg-surface-soft p-5">
+            {/* <div className="mb-10 rounded-2xl bg-surface-soft p-5">
               <p className="mb-3 text-[10px] font-semibold uppercase tracking-[0.2em] text-muted">{t("legal_entity_title")}</p>
               <dl className="grid gap-x-6 gap-y-3 sm:grid-cols-2">
                 {ENTITY.map((row) => (
@@ -129,7 +129,7 @@ export default async function PricingPolicyPage() {
                   </div>
                 ))}
               </dl>
-            </div>
+            </div> */}
 
             <div className="space-y-10">
               {SECTIONS.map((section) => (
