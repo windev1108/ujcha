@@ -8,6 +8,7 @@ WORKDIR /app
 
 COPY pnpm-workspace.yaml package.json pnpm-lock.yaml ./
 COPY apps/api/package.json ./apps/api/
+COPY packages ./packages
 # Nếu có packages dùng chung thì mở comment dòng dưới:
 # COPY packages ./packages
 
