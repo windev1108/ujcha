@@ -8,17 +8,18 @@ WORKDIR /app
 
 COPY pnpm-workspace.yaml package.json pnpm-lock.yaml ./
 COPY apps/api/package.json ./apps/api/
-# Nếu có packages dùng chung thì mở dòng dưới:
+# Nếu có packages dùng chung thì mở comment dòng dưới:
 # COPY packages ./packages
 
-RUN pnpm install --frozen-lockfile --filter @ujcha/api...
+RUN pnpm install --frozen-lockfile --filter api...
 
 COPY apps/api ./apps/api
 # COPY packages ./packages
 
-RUN pnpm --filter @ujcha/api exec prisma generate
-RUN pnpm --filter @ujcha/api run build
-RUN pnpm --filter @ujcha/api --prod deploy --legacy /prod/api
+RUN pnpm --filter api exec prisma generate
+RUN pnpm --filter api run build
+RUN ls -la /app/apps/api/dist
+RUN pnpm --filter api --prod deploy --legacy /prod/api
 
 # ─── Stage 2: Runner ─────────────────────────────────────────────────────────
 FROM node:20-slim AS runner
