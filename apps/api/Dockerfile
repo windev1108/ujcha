@@ -22,6 +22,10 @@ RUN pnpm --filter api exec prisma generate
 RUN pnpm --filter api run build
 RUN pnpm --filter api --prod deploy --legacy /prod/api
 
+# Generate Prisma Client ngay trong bundle /prod/api để Stage 2 luôn có sẵn .prisma/client
+COPY --from=builder /app/apps/api/prisma /prod/api/prisma
+RUN /prod/api/node_modules/.bin/prisma generate --schema=/prod/api/prisma/schema.prisma
+
 # ─── Stage 2: Runner ─────────────────────────────────────────────────────────
 FROM node:20-slim AS runner
 
