@@ -8,14 +8,10 @@ WORKDIR /app
 
 COPY pnpm-workspace.yaml package.json pnpm-lock.yaml ./
 COPY apps/api/package.json ./apps/api/
-COPY packages ./packages
-# Nếu có packages dùng chung thì mở comment dòng dưới:
-# COPY packages ./packages
 
 RUN pnpm install --frozen-lockfile --filter api...
 
 COPY apps/api ./apps/api
-# COPY packages ./packages
 
 RUN pnpm --filter api exec prisma generate
 RUN pnpm --filter api run build
