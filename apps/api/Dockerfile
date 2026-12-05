@@ -4,10 +4,15 @@ FROM node:20-slim AS builder
 ENV COREPACK_ENABLE_DOWNLOAD_PROMPT=0
 RUN corepack enable && corepack prepare pnpm@10.33.0 --activate
 
+RUN apt-get update -y \
+    && apt-get install -y --no-install-recommends openssl \
+    && rm -rf /var/lib/apt/lists/*
+
 WORKDIR /app
 
 COPY pnpm-workspace.yaml package.json pnpm-lock.yaml ./
 COPY apps/api/package.json ./apps/api/
+COPY apps/api/prisma ./apps/api/prisma/
 
 RUN pnpm install --frozen-lockfile --filter api...
 
@@ -15,7 +20,6 @@ COPY apps/api ./apps/api
 
 RUN pnpm --filter api exec prisma generate
 RUN pnpm --filter api run build
-RUN ls -la /app/apps/api/dist
 RUN pnpm --filter api --prod deploy --legacy /prod/api
 
 # ─── Stage 2: Runner ─────────────────────────────────────────────────────────
