@@ -182,7 +182,7 @@ function ProductCardBadges({
 
   return (
     <>
-      {displaySoldCount > 0 && !isSoldOut && (
+      {displaySoldCount > 20 && !isSoldOut && (
         <motion.span
           className="flex items-center gap-1 absolute right-2.5 top-2.5 overflow-hidden rounded-full bg-gradient-to-r from-amber-400 via-yellow-300 to-amber-400 px-2 py-0.5 text-[10px] font-bold text-amber-900 shadow-[0_0_10px_2px_rgba(251,191,36,0.55)]"
           initial={{ scale: 0.7, opacity: 0 }}

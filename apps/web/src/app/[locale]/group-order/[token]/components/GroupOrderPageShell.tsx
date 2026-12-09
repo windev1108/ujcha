@@ -410,7 +410,7 @@ function ProductPickerDrawer({
                               -{product.discountPercent}%
                             </span>
                           )}
-                          {Number(product.soldCount) > 0 && !product.isSoldOut && (
+                          {Number(product.soldCount) > 20 && !product.isSoldOut && (
                             <motion.span
                               className="flex items-center gap-1 absolute top-2 right-2 overflow-hidden rounded-full bg-gradient-to-r from-amber-400 via-yellow-300 to-amber-400 px-1.5 py-0.5 text-[9px] font-bold text-amber-900 shadow-[0_0_8px_1px_rgba(251,191,36,0.5)]"
                               initial={{ scale: 0.7, opacity: 0 }}

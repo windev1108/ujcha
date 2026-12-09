@@ -151,7 +151,7 @@ export function ProductOptionPanel({ product }: Props) {
           <span className="rounded-full bg-surface-secondary px-3 py-1 text-[10px] font-bold uppercase tracking-[0.18em] text-muted">
             {getDisplayName(product.category, locale)}
           </span>
-          {Number(product.soldCount) > 0 && !product.isSoldOut && (
+          {Number(product.soldCount) > 20 && !product.isSoldOut && (
             <motion.span
               className="flex gap-1 relative overflow-hidden rounded-full bg-gradient-to-r from-amber-400 via-yellow-300 to-amber-400 px-1.5 py-1 text-[10px] font-bold uppercase tracking-[0.18em] text-amber-900 shadow-[0_0_12px_2px_rgba(251,191,36,0.45)]"
               initial={{ scale: 0.8, opacity: 0 }}
