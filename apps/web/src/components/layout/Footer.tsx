@@ -1,6 +1,5 @@
 "use client";
 
-import dynamic from "next/dynamic";
 import Link from "next/link";
 import { MapPin, Clock, Phone } from "lucide-react";
 import { ROUTES } from "@/lib/routes";
@@ -8,6 +7,7 @@ import { usePublicStoreLocationQuery, usePublicDeliveryPlatformsQuery, useStoreS
 import { Logo } from "../common/Logo";
 import { useTranslations } from "next-intl";
 import { buildMapEmbedUrl } from "@/lib/utils";
+import { LegalFooterInfo } from "../legal/legal-footer-info";
 
 
 export function minutesToTime(minutes: number) {
@@ -41,7 +41,7 @@ export default function Footer() {
   return (
     <footer className="mt-auto border-t border-border bg-surface-soft">
       <div className="container mx-auto px-4 py-12 sm:px-6 sm:py-16">
-        <div className="grid gap-10 sm:grid-cols-2 lg:grid-cols-5">
+        <div className="grid gap-10 sm:grid-cols-2 lg:grid-cols-[repeat(auto-fit,minmax(200px,1fr))]">
           {/* Brand */}
           <div className="flex flex-col gap-4">
             <Logo horizontal={false} size="md" className="self-start" />
@@ -163,7 +163,7 @@ export default function Footer() {
           </div>
         </div>
 
-        <div className="mt-12 flex flex-col items-start justify-between gap-3 border-t border-black/6 pt-6 sm:flex-row sm:items-center">
+        {/* <div className="mt-12 flex flex-col items-start justify-between gap-3 border-t border-black/6 pt-6 sm:flex-row sm:items-center">
           <p className="text-xs text-muted/80">
             © {new Date().getFullYear()} UjCha. All rights reserved.
           </p>
@@ -178,6 +178,9 @@ export default function Footer() {
               {t('pricing_policy')}
             </Link>
           </div>
+        </div> */}
+        <div className="mt-12">
+          <LegalFooterInfo />
         </div>
       </div>
     </footer>
