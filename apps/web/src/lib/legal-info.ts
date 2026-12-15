@@ -5,7 +5,7 @@ export const LEGAL_INFO = {
   hotline: "0969251401",
   email: "ujcha.support@gmail.com",
   hours: "09:00 - 21:30",
-  platform: "ujcha.vn (website & ứng dụng UjCha)",
+  platform: "ujcha.vn",
   // Mới (BCT yêu cầu hiển thị)
   representative: "Huỳnh Anh Vũ",
   license: "--/--/--",
