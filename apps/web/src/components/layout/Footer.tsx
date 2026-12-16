@@ -148,7 +148,7 @@ export default function Footer() {
                   <Tooltip.Trigger>
                     <li className="flex items-start gap-2.5 text-sm text-foreground/65">
                       <Clock className="mt-0.5 size-4 shrink-0 text-kun-primary" />
-                      <span>{hours}</span>
+                      <span>{t("every_day")} : {hours} </span>
                     </li>
                   </Tooltip.Trigger>
                   <Tooltip.Content>

@@ -77,7 +77,7 @@ export async function LegalPage({ icon: Icon, title, updated, intro, sections, c
           <article className="min-w-0 flex-1 rounded-3xl border border-black/6 bg-white p-6 shadow-[0_4px_20px_-8px_rgba(0,0,0,0.07)] sm:p-8 lg:p-10">
             <p className="mb-8 border-l-2 border-kun-primary/40 pl-4 text-sm leading-relaxed text-foreground/65">{intro}</p>
 
-            {showEntity && (
+            {/* {showEntity && (
               <div className="mb-10 rounded-2xl bg-surface-soft p-5">
                 <p className="mb-3 text-[10px] font-semibold uppercase tracking-[0.2em] text-muted">{t("legal_entity_title")}</p>
                 <dl className="grid gap-x-6 gap-y-3 sm:grid-cols-2">
@@ -89,7 +89,7 @@ export async function LegalPage({ icon: Icon, title, updated, intro, sections, c
                   ))}
                 </dl>
               </div>
-            )}
+            )} */}
 
             <div className="space-y-10">
               {sections.map((section) => (
