@@ -1,13 +1,16 @@
 "use client";
 
 import Link from "next/link";
-import { MapPin, Clock, Phone } from "lucide-react";
+import { MapPin, Clock, Phone, Mail, Globe, UserStar } from "lucide-react";
 import { ROUTES } from "@/lib/routes";
 import { usePublicStoreLocationQuery, usePublicDeliveryPlatformsQuery, useStoreStatusQuery } from "@/services/store/hooks";
 import { Logo } from "../common/Logo";
 import { useTranslations } from "next-intl";
 import { buildMapEmbedUrl } from "@/lib/utils";
 import { LegalFooterInfo } from "../legal/legal-footer-info";
+import { LEGAL_INFO } from "@/lib/legal-info";
+import { LEGAL_LINKS } from "@/lib/legal-links";
+import { Tooltip } from "@heroui/react";
 
 
 export function minutesToTime(minutes: number) {
@@ -70,7 +73,7 @@ export default function Footer() {
           </div>
 
           {/* Store info */}
-          <div className="flex flex-col gap-3">
+          {/* <div className="flex flex-col gap-3">
             <p className="text-[10px] font-semibold uppercase tracking-[0.2em] text-muted">
               {t('store')}
             </p>
@@ -107,8 +110,113 @@ export default function Footer() {
                 {t('view_on')} Google Maps
               </a>
             )}
+          </div> */}
+
+          <div className="flex flex-col gap-3">
+            <p className="text-[10px] font-semibold uppercase tracking-[0.2em] text-muted">{t("footer_owner_title")}</p>
+            <ul className="space-y-2 text-xs text-foreground/65 flex flex-col">
+              {/* <li className="font-semibold text-foreground/80">{LEGAL_INFO.owner}</li> */}
+              {/* <li>{t("legal_entity_tax")}: {LEGAL_INFO.taxId}</li> */}
+              {/* <li>{t("legal_entity_license")}: {LEGAL_INFO.license}</li> */}
+              <Tooltip delay={0} closeDelay={0}>
+                <Tooltip.Trigger>
+                  <li className="flex items-start gap-2.5 text-sm text-foreground/65">
+                    <UserStar className="mt-0.5 size-4 shrink-0 text-kun-primary" />
+                    <span>{LEGAL_INFO.representative}</span>
+                  </li>
+                </Tooltip.Trigger>
+                <Tooltip.Content>
+                  {t("legal_entity_representative")}
+                </Tooltip.Content>
+              </Tooltip>
+              {/* <li>{t("legal_entity_representative")}: {LEGAL_INFO.representative}</li> */}
+              {location?.address && (
+                <Tooltip delay={0} closeDelay={0}>
+                  <Tooltip.Trigger>
+                    <li className="flex items-start gap-2.5 text-sm text-foreground/65">
+                      <MapPin className="mt-0.5 size-4 shrink-0 text-kun-primary" />
+                      <span>{location.address}</span>
+                    </li>
+                  </Tooltip.Trigger>
+                  <Tooltip.Content>
+                    {t("legal_entity_address")}
+                  </Tooltip.Content>
+                </Tooltip>
+              )}
+              {hours && (
+                <Tooltip delay={0} closeDelay={0}>
+                  <Tooltip.Trigger>
+                    <li className="flex items-start gap-2.5 text-sm text-foreground/65">
+                      <Clock className="mt-0.5 size-4 shrink-0 text-kun-primary" />
+                      <span>{hours}</span>
+                    </li>
+                  </Tooltip.Trigger>
+                  <Tooltip.Content>
+                    {t("every_day")}
+                  </Tooltip.Content>
+                </Tooltip>
+              )}
+              {phone && (
+                <Tooltip delay={0} closeDelay={0}>
+                  <Tooltip.Trigger>
+                    <li className="flex items-center gap-2.5 text-sm text-foreground/65">
+                      <Phone className="size-4 shrink-0 text-kun-primary" />
+                      <a href={`tel:${phone.replace(/\s/g, "")}`} className="hover:text-kun-primary transition-colors">
+                        {phone}
+                      </a>
+                    </li>
+                  </Tooltip.Trigger>
+                  <Tooltip.Content>
+                    {t("legal_entity_hotline")}
+                  </Tooltip.Content>
+                </Tooltip>
+              )}
+              <Tooltip delay={0} closeDelay={0}>
+                <Tooltip.Trigger>
+                  <li className="flex items-center gap-2.5 text-sm text-foreground/65">
+                    <Mail className="size-4 shrink-0 text-kun-primary" />
+                    <a href={`mailto:${LEGAL_INFO.email}`} className="hover:text-kun-primary transition-colors">
+                      {LEGAL_INFO.email}
+                    </a>
+                  </li>
+                </Tooltip.Trigger>
+                <Tooltip.Content>
+                  {t("legal_entity_email")}
+                </Tooltip.Content>
+              </Tooltip>
+              <Tooltip delay={0} closeDelay={0}>
+                <Tooltip.Trigger>
+                  <li className="flex items-center gap-2.5 text-sm text-foreground/65">
+                    <Globe className="size-4 shrink-0 text-kun-primary" />
+                    <a href={LEGAL_INFO.domain} target="_blank" rel="noopener noreferrer" className="hover:text-kun-primary transition-colors">
+                      {LEGAL_INFO.domain}
+                    </a>
+                  </li>
+                </Tooltip.Trigger>
+                <Tooltip.Content>
+                  {t("legal_entity_domain")}
+                </Tooltip.Content>
+              </Tooltip>
+
+            </ul>
           </div>
 
+          <div className="flex flex-col gap-3">
+            <p className="text-[10px] font-semibold uppercase tracking-[0.2em] text-muted">{t("footer_policies_title")}</p>
+            <ul className="space-y-2 text-xs text-foreground/65 flex flex-col">
+              {LEGAL_LINKS.map((l) => (
+                <li key={l.href}>
+                  <Link href={l.href} className="transition-colors hover:text-kun-primary hover:underline">{t(l.key)}</Link>
+                </li>
+              ))}
+            </ul>
+            {LEGAL_INFO.bctUrl && (
+              <a href={LEGAL_INFO.bctUrl} target="_blank" rel="noopener noreferrer" className="mt-4 inline-block">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img src="/images/da-thong-bao-bct.png" alt={t("footer_bct_alt")} className="h-12 w-auto" />
+              </a>
+            )}
+          </div>
           {/* Delivery platforms — only rendered when configured, sits between store info and map */}
           {platforms.length > 0 && (
             <div className="flex flex-col gap-3">
@@ -140,6 +248,7 @@ export default function Footer() {
             </div>
           )}
 
+
           {/* Map — always last */}
           <div className="flex flex-col gap-3">
             <p className="text-[10px] font-semibold uppercase tracking-[0.2em] text-muted">
@@ -163,11 +272,9 @@ export default function Footer() {
           </div>
         </div>
 
-        {/* <div className="mt-12 flex flex-col items-start justify-between gap-3 border-t border-black/6 pt-6 sm:flex-row sm:items-center">
-          <p className="text-xs text-muted/80">
-            © {new Date().getFullYear()} UjCha. All rights reserved.
-          </p>
-          <div className="flex gap-4">
+        <div className="mt-12 flex flex-col items-start justify-end gap-3 border-t border-black/6 pt-6 sm:flex-row sm:items-center">
+          <p className="text-[12px] text-muted/80">{t("footer_copyright", { year: new Date().getFullYear(), owner: LEGAL_INFO.owner })}</p>
+          {/* <div className="flex gap-4">
             <Link href={ROUTES.TERMS} className="text-xs text-muted/80 hover:text-foreground transition-colors">
               {t('terms')}
             </Link>
@@ -177,11 +284,11 @@ export default function Footer() {
             <Link href={ROUTES.PRICING_POLICY} className="text-xs text-muted/80 hover:text-foreground transition-colors">
               {t('pricing_policy')}
             </Link>
-          </div>
-        </div> */}
-        <div className="mt-12">
-          <LegalFooterInfo />
+          </div> */}
         </div>
+        {/* <div className="mt-12">
+          <LegalFooterInfo />
+        </div> */}
       </div>
     </footer>
   );
