@@ -8,8 +8,8 @@ export function LegalFooterInfo() {
   const t = useTranslations();
   return (
     <div>
-      <div>
-        <p className="mb-3 text-[10px] font-semibold uppercase tracking-[0.2em] ">{t("footer_owner_title")}</p>
+      <div className="flex flex-col gap-3">
+        <p className="text-[10px] font-semibold uppercase tracking-[0.2em] text-muted">{t("footer_owner_title")}</p>
         <ul className="space-y-2 text-xs text-foreground/65">
           <li className="font-semibold text-foreground/80">{LEGAL_INFO.owner}</li>
           <li>{t("legal_entity_tax")}: {LEGAL_INFO.taxId}</li>
