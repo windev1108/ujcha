@@ -113,22 +113,11 @@ export default function Footer() {
           </div> */}
 
           <div className="flex flex-col gap-3">
-            <p className="text-[10px] font-semibold uppercase tracking-[0.2em] text-muted">{t("footer_owner_title")}</p>
+            <p className="text-[10px] font-semibold uppercase tracking-[0.2em] text-muted">{t("store")}</p>
             <ul className="space-y-2 text-xs text-foreground/65 flex flex-col">
               {/* <li className="font-semibold text-foreground/80">{LEGAL_INFO.owner}</li> */}
               {/* <li>{t("legal_entity_tax")}: {LEGAL_INFO.taxId}</li> */}
               {/* <li>{t("legal_entity_license")}: {LEGAL_INFO.license}</li> */}
-              <Tooltip delay={0} closeDelay={0}>
-                <Tooltip.Trigger>
-                  <li className="flex items-start gap-2.5 text-sm text-foreground/65">
-                    <UserStar className="mt-0.5 size-4 shrink-0 text-kun-primary" />
-                    <span>{LEGAL_INFO.representative}</span>
-                  </li>
-                </Tooltip.Trigger>
-                <Tooltip.Content>
-                  {t("legal_entity_representative")}
-                </Tooltip.Content>
-              </Tooltip>
               {/* <li>{t("legal_entity_representative")}: {LEGAL_INFO.representative}</li> */}
               {location?.address && (
                 <Tooltip delay={0} closeDelay={0}>
@@ -171,33 +160,6 @@ export default function Footer() {
                   </Tooltip.Content>
                 </Tooltip>
               )}
-              <Tooltip delay={0} closeDelay={0}>
-                <Tooltip.Trigger>
-                  <li className="flex items-center gap-2.5 text-sm text-foreground/65">
-                    <Mail className="size-4 shrink-0 text-kun-primary" />
-                    <a href={`mailto:${LEGAL_INFO.email}`} className="hover:text-kun-primary transition-colors">
-                      {LEGAL_INFO.email}
-                    </a>
-                  </li>
-                </Tooltip.Trigger>
-                <Tooltip.Content>
-                  {t("legal_entity_email")}
-                </Tooltip.Content>
-              </Tooltip>
-              <Tooltip delay={0} closeDelay={0}>
-                <Tooltip.Trigger>
-                  <li className="flex items-center gap-2.5 text-sm text-foreground/65">
-                    <Globe className="size-4 shrink-0 text-kun-primary" />
-                    <a href={LEGAL_INFO.domain} target="_blank" rel="noopener noreferrer" className="hover:text-kun-primary transition-colors">
-                      {LEGAL_INFO.domain}
-                    </a>
-                  </li>
-                </Tooltip.Trigger>
-                <Tooltip.Content>
-                  {t("legal_entity_domain")}
-                </Tooltip.Content>
-              </Tooltip>
-
             </ul>
           </div>
 
@@ -250,7 +212,7 @@ export default function Footer() {
 
 
           {/* Map — always last */}
-          <div className="flex flex-col gap-3">
+          {/* <div className="flex flex-col gap-3">
             <p className="text-[10px] font-semibold uppercase tracking-[0.2em] text-muted">
               {t('location')}
             </p>
@@ -269,7 +231,8 @@ export default function Footer() {
                 </div>
               )}
             </div>
-          </div>
+          </div> */}
+          <LegalFooterInfo />
         </div>
 
         <div className="mt-12 flex flex-col items-start justify-end gap-3 border-t border-black/6 pt-6 sm:flex-row sm:items-center">
