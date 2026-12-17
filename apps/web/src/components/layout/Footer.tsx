@@ -71,46 +71,37 @@ export default function Footer() {
               ))}
             </ul>
           </div>
+          {/* Delivery platforms — only rendered when configured, sits between store info and map */}
+          {platforms.length > 0 && (
+            <div className="flex flex-col gap-3">
+              <p className="text-[10px] font-semibold uppercase tracking-[0.2em] text-muted">
+                {t('order_on')}
+              </p>
+              <ul className="flex flex-col gap-3">
+                {platforms.map((p) => (
+                  <li key={p.id}>
+                    <a
+                      href={p.link}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-2.5 text-sm text-foreground/65 transition-colors hover:text-kun-primary"
+                    >
+                      <img
+                        src={p.thumbnailUrl}
+                        alt={p.name}
+                        width={p.logoWidth}
+                        height={p.logoHeight}
+                        style={{ width: p.logoWidth, height: p.logoHeight }}
+                        className="shrink-0 object-contain"
+                      />
+                      {p.displayMode === 'logo_and_text' && p.name}
+                    </a>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
 
-          {/* Store info */}
-          {/* <div className="flex flex-col gap-3">
-            <p className="text-[10px] font-semibold uppercase tracking-[0.2em] text-muted">
-              {t('store')}
-            </p>
-            <ul className="flex flex-col gap-3">
-              {location?.address && (
-                <li className="flex items-start gap-2.5 text-sm text-foreground/65">
-                  <MapPin className="mt-0.5 size-4 shrink-0 text-kun-primary" />
-                  <span>{location.address}</span>
-                </li>
-              )}
-              {hours && (
-                <li className="flex items-center gap-2.5 text-sm text-foreground/65">
-                  <Clock className="size-4 shrink-0 text-kun-primary" />
-                  <span>{hours}, {t('every_day')}</span>
-                </li>
-              )}
-              {phone && (
-                <li className="flex items-center gap-2.5 text-sm text-foreground/65">
-                  <Phone className="size-4 shrink-0 text-kun-primary" />
-                  <a href={`tel:${phone.replace(/\s/g, "")}`} className="hover:text-kun-primary transition-colors">
-                    {phone}
-                  </a>
-                </li>
-              )}
-            </ul>
-            {hasCoords && (
-              <a
-                href={`https://www.google.com/maps?q=${location.lat},${location.lng}`}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex w-fit items-center gap-1.5 rounded-full border border-black/10 bg-white px-3 py-1.5 text-xs font-medium text-foreground/65 transition-colors hover:border-kun-primary/30 hover:text-kun-primary"
-              >
-                <MapPin className="size-3" />
-                {t('view_on')} Google Maps
-              </a>
-            )}
-          </div> */}
 
           <div className="flex flex-col gap-3">
             <p className="text-[10px] font-semibold uppercase tracking-[0.2em] text-muted">{t("store")}</p>
@@ -179,37 +170,6 @@ export default function Footer() {
               </a>
             )}
           </div>
-          {/* Delivery platforms — only rendered when configured, sits between store info and map */}
-          {platforms.length > 0 && (
-            <div className="flex flex-col gap-3">
-              <p className="text-[10px] font-semibold uppercase tracking-[0.2em] text-muted">
-                {t('order_on')}
-              </p>
-              <ul className="flex flex-col gap-3">
-                {platforms.map((p) => (
-                  <li key={p.id}>
-                    <a
-                      href={p.link}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center gap-2.5 text-sm text-foreground/65 transition-colors hover:text-kun-primary"
-                    >
-                      <img
-                        src={p.thumbnailUrl}
-                        alt={p.name}
-                        width={p.logoWidth}
-                        height={p.logoHeight}
-                        style={{ width: p.logoWidth, height: p.logoHeight }}
-                        className="shrink-0 object-contain"
-                      />
-                      {p.displayMode === 'logo_and_text' && p.name}
-                    </a>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
-
 
           {/* Map — always last */}
           {/* <div className="flex flex-col gap-3">
