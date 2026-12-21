@@ -209,9 +209,6 @@ export default function Footer() {
             </Link>
           </div> */}
         </div>
-        {/* <div className="mt-12">
-          <LegalFooterInfo />
-        </div> */}
       </div>
     </footer>
   );

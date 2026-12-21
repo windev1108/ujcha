@@ -8,7 +8,7 @@ export const LEGAL_INFO = {
   platform: "ujcha.vn",
   // Mới (BCT yêu cầu hiển thị)
   representative: "Huỳnh Anh Vũ",
-  license: "17/12/2026",
+  license: "xx/xx/xxxx",
   domain: "ujcha.vn",
   bctUrl: "", // link xác nhận trên online.gov.vn, điền sau khi được duyệt
 } as const;
