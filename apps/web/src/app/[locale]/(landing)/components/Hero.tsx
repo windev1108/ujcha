@@ -168,7 +168,7 @@ export default function HeroSection() {
 
         {/* Badge + tên món đang hiển thị */}
         <div
-          className="absolute inset-x-0 top-60 z-20 flex flex-col items-center px-5 text-center"
+          className="absolute inset-x-0 2xl:top-36 top-20  z-20 flex flex-col items-center px-5 text-center"
         >
           {badge && (
             <button
@@ -189,7 +189,7 @@ export default function HeroSection() {
               transition={{ duration: 0.6, ease: EASE }}
               className="flex flex-col items-center"
             >
-              <h1 className="max-w-4xl text-balance text-[2rem] font-bold leading-[1.15] tracking-[-0.03em] sm:text-3xl 2xl:text-5xl">
+              <h1 className="max-w-4xl text-balance text-[2rem] font-bold leading-[1.15] tracking-[-0.03em] sm:text-5xl 2xl:text-6xl">
                 {slide.name}
               </h1>
               <p className="mt-2 line-clamp-2 max-w-lg text-sm leading-relaxed text-white/75 sm:text-base">{description}</p>
