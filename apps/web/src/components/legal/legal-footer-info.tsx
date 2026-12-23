@@ -19,7 +19,7 @@ export function LegalFooterInfo() {
           {/* <li>{t("legal_entity_hotline")}: <a href={`tel:...`} className="transition-colors hover:text-kun-primary">{LEGAL_INFO.hotline}</a> ({LEGAL_INFO.hours})</li> */}
           <li>{t("legal_entity_email")}: <a href={`mailto:${LEGAL_INFO.email}`} className="transition-colors hover:text-kun-primary">{LEGAL_INFO.email}</a></li>
           {/* <li>{t("legal_entity_domain")}: {LEGAL_INFO.domain}</li> */}
-          {/* <a href="https://online.gov.vn/nen-tang/bd40cf56-ab5c-4f10-9594-17ca93d6a2a8" target="_blank" title="Đã xác nhận với Bộ Công Thương"><img className="h-12" src="https://fileserver.online.gov.vn/uploads/Resources/iconxacnhan/DaThongBao.png" alt="Đã xác nhận"/></a> */}
+          <a href="https://online.gov.vn/nen-tang/d905c995-5fcc-47db-8ad3-1c845207e6ab" target="_blank" title="Đã xác nhận với Bộ Công Thương"><img className="h-12" src="https://fileserver.online.gov.vn/uploads/Resources/iconxacnhan/DaThongBao.png" alt="Đã xác nhận"/></a>
         </ul>
       </div>
     </div>
